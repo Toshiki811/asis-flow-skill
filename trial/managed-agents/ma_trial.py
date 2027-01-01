@@ -100,16 +100,16 @@ def cmd_check(client, a):
 
 
 # ---------------------------------------------------------------- 1. setup（1回だけ。無料）
-def pack_skill():
-    """スキルを zip にする。評価用の evals/ は入れない（試験の資料の正解が入っているため）。名前が ASCII でないテンプレートも除く（工程1〜3では使わない）"""
+def pack_skill(templates=False):
+    """スキルを zip にする。評価用の evals/ は入れない（試験の資料の正解が入っているため）。名前が日本語のテンプレートは、templates のときだけ入れる（工程1〜3では使わない）"""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.write(SKILL_ROOT / "SKILL.md", "asis-flow-skill/SKILL.md")
         for top in ("scripts", "references", "assets"):
             for p in sorted((SKILL_ROOT / top).rglob("*")):
                 rel = p.relative_to(SKILL_ROOT).as_posix()
-                if p.is_file() and "__pycache__" not in rel and p.name != ".DS_Store" and rel.isascii():
-                    z.write(p, f"asis-flow-skill/{rel}")
+                if p.is_file() and "__pycache__" not in rel and p.name != ".DS_Store" and (templates or rel.isascii()):
+                    z.write(p, "asis-flow-skill/" + unicodedata.normalize("NFC", rel))
     return buf.getvalue()
 
 

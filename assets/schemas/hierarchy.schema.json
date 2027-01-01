@@ -17,7 +17,7 @@
   "doc_relations": {"type": "array", "items": {"$ref": "#/$defs/relation"}, "description": "資料と資料の関係（決まった種類だけ。根拠必須）"},
   "sequence": {"type": "array", "items": {"$ref": "#/$defs/sequence"}, "description": "業務から業務への「続く」（資料をまたぐ受け渡し）。無ければ空"},
   "toc_flow_list": {"$ref": "#/$defs/toc_flow_list", "description": "目次に業務（業務フロー）の一覧があるか。`found: true` なら業務分類は目次に準拠する"},
-  "questions": {"type": "array", "items": {"$ref": "common#/$defs/question"}, "description": "階層についての確認事項"}
+  "questions": {"type": "array", "items": {"$ref": "common#/$defs/question"}, "description": "階層についての確認事項。1件に書く項目は「確認事項の書き方」の表のとおり（必須: id・category・effect・question・assumption・sources・ask。effect は、箱／順序／分岐／担当／システム・帳票／フローの範囲 の 6 語から 1 つ）"}
  },
  "$defs": {
   "node": {
