@@ -59,6 +59,10 @@ pip3 install pymupdf python-pptx openpyxl pillow oletools
 
 - Windows で複製するときは、シンボリックリンクを有効にしてから複製する（開発者モードと `git config --global core.symlinks true`）。無効だと、リンクがただの文字のファイルになり、スキルが出ない。
 
+### アプリにする試み（Managed Agents）
+
+クライアントがアプリとして使えるように、このスキルを Managed Agents（ハーネスも実行環境も Anthropic が動かす）で動かす試験が `trial/managed-agents/` にある。費用の上限つきで、架空の資料を工程3まで動かして止まる。本物の API では、まだ動かしていない（2027-01-01）。
+
 ## 動作確認
 
 ```bash
