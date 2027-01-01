@@ -4450,8 +4450,8 @@ def code_pipeline_tests(tmp):
     for n in fl["nodes"]:
         if n["type"] != "file" and n["id"] in flay["nodes"]:
             cx.setdefault(n["lane"], set()).add(round(flay["nodes"][n["id"]][0] + flay["nodes"][n["id"]][2] / 2))
-    out.append(("配置: アクティビティ図は、分岐の先が、同じレーンの同じ高さに横に並ぶ。業務フローの図は、レーンに 1 列のまま",
-                bool(side) and all(len(v) == 1 for v in cx.values())))
+    out.append(("配置: アクティビティ図は、分岐の先が、同じレーンの同じ高さに横に並ぶ。業務フローの図は、分岐が無ければ、レーンに 1 列のまま",
+                bool(side) and not any(n["type"] == "decision" for n in fl["nodes"]) and all(len(v) == 1 for v in cx.values())))
     dec, caps = [n["id"] for n in act["nodes"] if n["type"] == "decision"], lay.get("captions") or {}
     shown = "".join(re.findall(r'id="src-[^"]*" value="([^"]*)"', next((good / "out").glob("アクティビティ図*.drawio")).read_text(encoding="utf-8")))
     out.append(("出典: アクティビティ図でも、箱・ひし形の枠の外（すぐ下・真ん中の線の右）に、切らずに出る。ひし形は、番号と条件だけの大きさ（出典で、縦に伸びない）",
@@ -4999,14 +4999,14 @@ def template_tests(tmp, good):
     shutil.copytree(tmp / "code_good", cw)
     old = json.loads((assets / HT.TEMPLATES[True][1]).read_text(encoding="utf-8"))["palettes"][0]["fill"]
     body = (assets / name).read_text(encoding="utf-8")
-    (d / name).write_text(body.replace(f"fillColor={old}", "fillColor=#E2F0D9").replace("凡例（アクティビティ図）", "凡例（処理の流れの図）"), encoding="utf-8")
+    (d / name).write_text(body.replace(f"fillColor={old}", "fillColor=#E2F0D9"), encoding="utf-8")
     harvest = lambda path: subprocess.run([sys.executable, str(S / "harvest_template.py"), str(path), "-o", str(d / "act.json"), "--activity"], capture_output=True, text=True)
     r = harvest(d / name)
     code, text = run("build_activity.py", cw, "--styles", str(d / "act.json"))
     xml = "".join(f.read_text(encoding="utf-8") for f in (cw / "out").glob("アクティビティ図*.drawio"))
     code2, text2 = run("check_flow.py", cw, "--stage", "drawio")
-    out.append(("テンプレート（draw.io）: アクティビティ図のテンプレートの、箱の色と凡例の文を変えると、図がそのとおりに変わる" + ("" if r.returncode == 0 and code == 0 else (r.stdout + r.stderr + text)[-400:]),
-                r.returncode == 0 and code == 0 and "fillColor=#E2F0D9" in xml and f"fillColor={old}" not in xml and "凡例（処理の流れの図）" in xml and old in body))
+    out.append(("テンプレート（draw.io）: アクティビティ図のテンプレートの、箱の色を変えると、図がそのとおりに変わる" + ("" if r.returncode == 0 and code == 0 else (r.stdout + r.stderr + text)[-400:]),
+                r.returncode == 0 and code == 0 and "fillColor=#E2F0D9" in xml and f"fillColor={old}" not in xml and old in body))
     out.append(("テンプレート（draw.io）: assets/ のテンプレートに無い色のアクティビティ図は、点検で FAIL（差し替えるときは、assets/ のテンプレートを置き換えて、抜き直す）",
                 code2 != 0 and any(ln.startswith("FAIL") and "はテンプレートに無い色" in ln for ln in text2.splitlines())))
     (d / "nostart.drawio").write_text(body.replace("shape=startState", "shape=ellipse"), encoding="utf-8")
@@ -5067,6 +5067,246 @@ def column_tests():
     out.append(("名前の見分け: COBOL の、数字で始まる段落の名前を 1 つに取り、言語の語は名前にしない",
                 "9000-CLOSE-FILE" in T.code_names("           PERFORM 9000-CLOSE-FILE THRU 9000-EXIT", "cobol") and "PERFORM" not in T.code_names("           PERFORM 9000-CLOSE-FILE", "cobol")))
     return out
+
+
+def mini_flow(pairs, lanes=None, files=(), labels=None, **extra):
+    """配置・見た目を確かめるための、小さい業務フロー。labels: {(出る側, 入る側): 線の文字}"""
+    nodes, edges = graph(pairs, lanes)
+    used = list(dict.fromkeys(n["lane"] for n in nodes))
+    nodes = [dict(n, label={"start": "開始", "end": "終了", "decision": "不備があるか"}.get(n["type"], "内容を確かめる")) for n in nodes]
+    nodes += [{"id": f"F-{k:03}", "type": "file", "label": "申請書", "attach_to": to, "direction": way} for k, (to, way) in enumerate(files, 1)]
+    edges = [dict(e, **({"label": labels[(e["from"], e["to"])]} if (e["from"], e["to"]) in (labels or {}) else {})) for e in edges]
+    return dict({"flow_id": "F01", "name": "試験", "lanes": [{"id": x, "name": f"担当{x}", "kind": "dept"} for x in used], "nodes": nodes, "edges": edges}, **extra)
+
+
+def draw_mini(good, fl, spread=True, questions=()):
+    import build_drawio as B
+    from common import ASSETS, load
+    ctx = {"styles": load(ASSETS / "template_styles.json"), "manifest": B.manifest(good), "taxonomy": {}, "hierarchy": {}, "questions": list(questions), "today": "2026-01-01", "page_ids": set()}
+    d = B.FlowDrawing(fl, ctx, spread)
+    return d, d.build()
+
+
+def spread_tests(good):
+    """業務フローの配置: 分かれた道を横に出す（flow_layout.assign_spread）・線の道（Router）・合流の矢印・線またぎ・帳票の線・欄の中身"""
+    import check_layout as CL
+    import flow_layout as FL
+    import xml.etree.ElementTree as ET
+    from common import style_dict
+    out = []
+    at = lambda pairs, lanes=None: (lambda c, r: {i: (c[i], r[i]) for i in c})(*FL.assign_spread(*graph(pairs, lanes), list(dict.fromkeys((lanes or {}).values())) or ["p"]))
+    centre = lambda d, i: d.geo[i][0] + d.geo[i][2] / 2
+    fork = [("start", "D1"), ("D1", "P1"), ("D1", "P2"), ("P1", "P3"), ("P2", "P3"), ("P3", "end")]
+    p = at(fork)
+    out.append(("横の配置: 本流はまっすぐ下。分かれた道は隣の列に出し、合流する箱は本流の列に戻る",
+                len({p[i][0] for i in ("start", "D1", "P1", "P3", "end")}) == 1 and p["P2"][0] != p["P1"][0] and p["P3"][1] > max(p["P1"][1], p["P2"][1])))
+    p = at([("start", "P1"), ("P1", "P2"), ("P2", "P3"), ("P3", "end")])
+    out.append(("横の配置: 分岐の無いフローは、1 列のまま", {c for c, _r in p.values()} == {0}))
+    three = [("start", "D1"), ("D1", "P1"), ("D1", "P2"), ("D1", "P3"), ("P1", "P4"), ("P2", "P4"), ("P3", "P4"), ("P4", "end")]
+    d, page = draw_mini(good, mini_flow(three, labels={("D1", "P1"): "苦情", ("D1", "P2"): "契約照会", ("D1", "P3"): "解約"}))
+    k = {(e["from"], e["to"]): i for i, e in enumerate(d.E)}
+    side = [i for i in ("P1", "P2", "P3") if abs(centre(d, i) - centre(d, "D1")) > 1]
+    g = d.geo["D1"]
+    tips = [(g[0] + g[2], g[1] + g[3] / 2), (g[0], g[1] + g[3] / 2)]
+    ways = [d.lines[k[("D1", i)]] for i in side]
+    clear = all(not CL.seg_hits_rect(a, b, d.lab[i], 0) for i in d.lab for j, pts in enumerate(d.lines[x] for x in d.lines if x != i) for a, b in zip(pts, pts[1:]))
+    out.append(("線: 1 つの判断から 3 本出るとき、横の道は、ひし形の頂点から出て、そのまま行き先の箱の上に着く。線の文字は、ほかの線に重ならない",
+                len(side) == 2 and all(any(abs(w[0][0] - x) < 0.1 and abs(w[0][1] - y) < 0.1 for x, y in tips) for w in ways)
+                and all(len(w) == 3 and abs(w[-1][0] - centre(d, i)) < 0.1 and abs(w[-1][1] - d.geo[i][1]) < 0.1 for w, i in zip(ways, side)) and clear))
+    joined = [e for e in page.edges if e.get("joints")]
+    cells = {c.get("id"): c for c in page.root.iter("mxCell")}
+    tri = [c for c in cells.values() if "triangle" in style_dict(c.get("style"))]
+    out.append(("線: 合流する所に矢じりが付く（線の子なので、線と一緒に動く）",
+                sum(len(e["joints"]) for e in joined) >= 2 and len(tri) == sum(len(e["joints"]) for e in joined) and all(cells[c.get("parent")].get("edge") == "1" for c in tri)))
+    cross = {0: [(0, 50), (100, 50)], 1: [(50, 0), (50, 100)]}
+    order = FL.jump_order(cross)
+    edge_css = [style_dict(c.get("style")) for c in cells.values() if c.get("edge") == "1"]
+    out.append(("線またぎ: 縦の線を後ろに書く（draw.io は、あとに書いた線が、先の線を半円でまたぐ）。業務の線は、どれも、またぐ指定つき",
+                order == [0, 1] and [(round(x), round(y)) for _v, _h, x, y in FL.crossings(cross)] == [(50, 50)]
+                and all(s.get("jumpStyle") == "arc" for s in edge_css)))
+    lanes = {"start": "a", "P1": "a", "S1": "b", "P2": "a", "end": "a"}
+    fl = mini_flow([("start", "P1"), ("P1", "S1"), ("S1", "P2"), ("P2", "end")], lanes, files=[("P1", "in"), ("P1", "in"), ("P2", "out")])
+    fl["lanes"][1]["kind"] = "system"
+    for n in fl["nodes"]:
+        if n["id"] == "S1":
+            n["type"] = "system"
+        if n["id"] == "P2":
+            n["inferred"] = True
+    fl["edges"][2]["inferred"] = True
+    q = {"id": "Q-001", "node": "P2", "question": "この作業は、だれが行うか。", "severity": "high", "flow": "F01"}
+    d, page = draw_mini(good, fl, questions=[q])
+    css = [style_dict(c.get("style")) for c in page.root.iter("mxCell")]
+    lines = [style_dict(c.get("style")) for c in page.root.iter("mxCell") if c.get("edge") == "1"]
+    out.append(("見た目: 線は、システム・帳票・推定のどれも、業務の流れと同じ色の実線。凡例は無い",
+                len(lines) == 7 and len({s.get("strokeColor") for s in lines}) == 1 and not any(s.get("dashed") == "1" for s in css)
+                and not any(str(i).startswith("legend") for i in page.ids) and not any("凡例" in (c.get("value") or "") for c in page.root.iter("mxCell"))))
+    box = {c.get("id") or "": c for c in page.root.iter() if c.tag in ("mxCell", "object", "UserObject")}
+    ours = lambda i: next(c for c in [box[i]] + list(box[i]) if c.tag == "mxCell").get("style")
+    keep = lambda s: {a: b for a, b in style_dict(s).items() if a not in ("fillColor", "strokeColor", "strokeWidth", "fontColor")}
+    note = re.sub(r"<[^>]+>", "", next((box[i].get("value") or box[i].get("label") or "" for i in box if i == "src-P2"), ""))
+    out.append(("見た目: システムの箱は、業務の箱と形が同じで、色だけが違う。推定の箱は、下に「推定（原典に記載なし）」と書く",
+                keep(ours("S1")) == keep(ours("P1")) and style_dict(ours("S1"))["fillColor"] != style_dict(ours("P1"))["fillColor"] and "推定（原典に記載なし）" in note))
+    info = re.sub(r"<[^>]+>", " ", (box.get("info").get("value") if box.get("info") is not None else "") or "")
+    _d, bare = draw_mini(good, fl)
+    out.append(("見た目: 黄色の欄は、確認事項だけ（無い図には、欄も無い）", "確認事項 1 件" in info and "だれが行うか" in info and "原典" not in info and "info" not in bare.ids))
+    refs = {c.get("id"): c for c in page.root.iter("mxCell") if (c.get("id") or "").startswith("ref-")}
+    geo = lambda i: (d.fgeo if i in d.fgeo else d.geo)[i]
+
+    def file_line(c):
+        """帳票の線の折れ点（テンプレートの線の両端の比から）"""
+        s, a, b = style_dict(c.get("style")), geo(c.get("source")), geo(c.get("target"))
+        pts = [(float(x.get("x")), float(x.get("y"))) for x in c.iter("mxPoint")]
+        return [(a[0] + a[2] * float(s["exitX"]), a[1] + a[3] * float(s["exitY"]))] + pts + [(b[0] + b[2] * float(s["entryX"]), b[1] + b[3] * float(s["entryY"]))]
+    square = lambda pts: all(abs(a[0] - b[0]) < 0.1 or abs(a[1] - b[1]) < 0.1 for a, b in zip(pts, pts[1:]))
+    touch = lambda r, x, y: (abs(x - r[0]) < 0.1 or abs(x - r[0] - r[2]) < 0.1) and r[1] <= y <= r[1] + r[3]
+    runs = {i: file_line(c) for i, c in refs.items()}
+    out.append(("帳票の線: 帳票と箱の辺にきちんと着き、斜めにならない。1 枚なら、まっすぐな横線",
+                len(runs) == 3 and all(square(r) and touch(geo(refs[i].get("source")), *r[0]) and touch(geo(refs[i].get("target")), *r[-1]) for i, r in runs.items())
+                and len(runs["ref-F-003"]) == 2))
+    a = {"id": "a", "from": "A", "to": "B", "points": [[0, 0], [100, 0], [100, 50], [200, 50]]}
+    b = {"id": "b", "from": "A", "to": "C", "points": [[0, 0], [40, 0], [40, 20], [60, 20], [60, 0], [90, 0], [90, 90]]}
+    c = {"id": "c", "from": "A", "to": "C", "points": [[0, 0], [60, 0], [60, 90]]}
+    far = {"A": [-50, -20, 50, 40], "B": [200, 30, 50, 40], "C": [60, 90, 50, 40]}
+    say = lambda *es: [x for k, x in CL.page_problems({"id": "p", "name": "p", "nodes": far, "edges": list(es), "lanes": [], "box": [-50, -20, 300, 200]}) if k == "fail" and "また重な" in x]
+    out.append(("配置の点検: 同じ箱から出た線が、いちど離れてからまた重なって走ると FAIL（始まりを共有するだけなら通す）", bool(say(a, b)) and not say(a, c)))
+    bad = []
+    import random
+    for seed in range(12):
+        r = random.Random(seed)
+        ids, prs, lane = ["start"] + [("D" if r.random() < 0.3 else "P") + str(x) for x in range(r.randint(6, 16))], [], {}
+        for x, i in enumerate(ids):
+            lane[i] = r.choice("abc") if r.random() < 0.4 else lane.get(ids[x - 1], "a")
+            prs.append((i, ids[x + 1] if x + 1 < len(ids) else "end"))
+            if i[0] == "D":
+                to = (ids + ["end"])[min(len(ids), x + r.randint(2, 5))] if r.random() < 0.75 or x < 3 else ids[r.randint(1, x - 1)]
+                if (i, to) not in prs:
+                    prs.append((i, to))
+        lane["end"] = lane[ids[-1]]
+        _d, pg = draw_mini(good, mini_flow(prs, lane, files=[(i, "in") for i in ids if i[0] == "P" and r.random() < 0.2]))
+        bad += [(seed, x) for kind, x in CL.page_problems(pg.layout()) if kind == "fail"]
+    out.append((f"横の配置: でたらめに作ったフロー 12 本で、箱・線の重なりが 0{'（' + str(bad[:2]) + '）' if bad else ''}", not bad))
+    return out
+
+
+PRESET = {"straightConnector1": lambda w, h, a: [(0, 0), (w, h)], "bentConnector2": lambda w, h, a: [(0, 0), (w, 0), (w, h)],
+          "bentConnector3": lambda w, h, a: [(0, 0), (w * a[0], 0), (w * a[0], h), (w, h)],
+          "bentConnector4": lambda w, h, a: [(0, 0), (w * a[0], 0), (w * a[0], h * a[1]), (w, h * a[1]), (w, h)],
+          "bentConnector5": lambda w, h, a: [(0, 0), (w * a[0], 0), (w * a[0], h * a[1]), (w * a[2], h * a[1]), (w * a[2], h), (w, h)]}   # 規格（ISO/IEC 29500 の presetShapeDefinitions）の道
+
+
+def excel_shapes(xml):
+    """図形の XML → ({番号: [x, y, 幅, 高さ]}, コネクタ [(道, 始まりの図形と点, 終わりの図形と点)], 位置の食い違い)。単位は EMU。作る側の部品は使わず、規格の決まりだけで読む"""
+    import math
+    import xml.etree.ElementTree as ET
+    A, X = "{http://schemas.openxmlformats.org/drawingml/2006/main}", "{http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing}"
+    boxes, lines, odd = {}, [], []
+    for an in ET.fromstring(xml):
+        v = lambda e, k: int(an.find(f"{X}{e}/{X}{k}").text)
+        cell = [v(e, c) * 190500 + v(e, c + "Off") for e, c in (("from", "col"), ("from", "row"), ("to", "col"), ("to", "row"))]
+        s = an.find(X + "sp") if an.find(X + "sp") is not None else an.find(X + "cxnSp")
+        f = s.find(f".//{A}xfrm")
+        x, y = (int(f.find(A + "off").get(k)) for k in "xy")
+        w, h = (int(f.find(A + "ext").get(k)) for k in ("cx", "cy"))
+        if s.tag == X + "sp":
+            boxes[int(s.find(f".//{X}cNvPr").get("id"))] = [x, y, w, h]
+            seen = [x, y, x + w, y + h]
+        else:
+            g = s.find(f".//{A}prstGeom")
+            adj = [int(k.get("fmla").split()[1]) / 100000 for k in g.iter(A + "gd")]
+            pts = PRESET[g.get("prst")](w, h, adj)
+            pts = [(w - a if f.get("flipH") == "1" else a, h - b if f.get("flipV") == "1" else b) for a, b in pts]
+            r = math.radians(int(f.get("rot", 0)) / 60000)
+            pts = [(x + w / 2 + (a - w / 2) * math.cos(r) - (b - h / 2) * math.sin(r), y + h / 2 + (a - w / 2) * math.sin(r) + (b - h / 2) * math.cos(r)) for a, b in pts]
+            ends = [s.find(f".//{A}{k}") for k in ("stCxn", "endCxn")]
+            lines.append((pts, *[(int(e.get("id")), int(e.get("idx"))) if e is not None else None for e in ends]))
+            seen = [min(pts[0][0], pts[-1][0]), min(pts[0][1], pts[-1][1]), max(pts[0][0], pts[-1][0]), max(pts[0][1], pts[-1][1])]
+        if max(abs(a - b) for a, b in zip(cell, seen)) > 3:          # セルで書いた位置（Excel は、こちらで描く）と、図形の位置
+            odd.append((cell, seen))
+    return boxes, lines, odd
+
+
+def on_lines(p, lines, slack):
+    return any(min(a[0], b[0]) - slack <= p[0] <= max(a[0], b[0]) + slack and min(a[1], b[1]) - slack <= p[1] <= max(a[1], b[1]) + slack for pts in lines for a, b in zip(pts, pts[1:]))
+
+
+def dots(pts, step=4.0):
+    for a, b in zip(pts, pts[1:]):
+        n = max(1, int((abs(b[0] - a[0]) + abs(b[1] - a[1])) / step))
+        yield from ((a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n) for k in range(n + 1))
+
+
+def excel_gaps(page_xml):
+    """1 ページ分の図（<diagram>）を Excel の図形にして、線の道が同じかを見る: 違いの並び。図の線の上の点は、コネクタか半円の所にあり、コネクタの上の点は、図の線の上にある"""
+    import build_excel_flow as X
+    sh = X.Sheet(page_xml, "試験", {})
+    boxes, lines, odd = excel_shapes(sh.drawing())
+    back = lambda p: (p[0] / 12700 - sh.dx, p[1] / 12700 - sh.dy)
+    got = [[back(p) for p in pts] for pts, _a, _b in lines]
+    want = [pts for pts, _a, _b in sh.paths.values()]
+    arcs = [(x, y, r) for js in sh.jumps().values() for _d, x, y, r in js]
+    flat = [(round(x), round(y)) for x, y, r in arcs if r < 1]
+    bad = [("位置", o) for o in odd[:2]] + [("半円がつぶれる", o) for o in flat]
+    bad += [("図の線がコネクタに無い", tuple(round(v) for v in p)) for pts in want for p in dots(pts) if not on_lines(p, got, 0.3) and not any(abs(p[0] - x) + abs(p[1] - y) <= r + 0.3 for x, y, r in arcs)]
+    bad += [("図に無い所を通る", tuple(round(v) for v in p)) for pts in got for p in dots(pts) if not on_lines(p, want, 0.3)]
+    for pts, a, b in lines:                                          # 接続した点と、線の端
+        for end, tie in ((pts[0], a), (pts[-1], b)):
+            r = boxes.get(tie[0]) if tie else None
+            if r is None or not (r[0] - 9600 <= end[0] <= r[0] + r[2] + 9600 and r[1] - 9600 <= end[1] <= r[1] + r[3] + 9600):
+                bad.append(("線の端が、接続した図形に着かない", tie))
+    return bad, sh
+
+
+def excel_tests(tmp, good):
+    """図の Excel 版（build_excel_flow.py）: 図形の数・線の道が draw.io と同じ。線またぎ・代替テキスト・シートへのリンク。古い Excel は FAIL"""
+    import build_excel_flow as X
+    import xml.etree.ElementTree as ET
+    import zipfile
+    from openpyxl import load_workbook
+    out, w = [], tmp / "excel"
+    shutil.copytree(good, w)
+    code, text = run("build_excel_flow.py", w)
+    path = w / "out" / "業務フロー_as-is.xlsx"
+    fig = ET.parse(w / "out" / "業務フロー_as-is.drawio").getroot().findall("diagram")
+    names = load_workbook(path).sheetnames if code == 0 else []
+    z = zipfile.ZipFile(path)
+    draws = [z.read(f"xl/drawings/drawing{k}.xml").decode("utf-8") for k in range(1, len(fig) + 1)]
+    out.append(("Excel 版: draw.io の 1 ページが 1 シートになり、ブックとして開ける", code == 0 and len(names) == len(fig) and [n[:3] for n in names[1:]] == [d.get("name")[:3] for d in fig[1:]]))
+    bad = [(d.get("name"), x) for d in fig for x in excel_gaps(d)[0][:3]]
+    out.append((f"Excel 版: どのシートも、線の道が draw.io と同じで、両端が図形につながっている{'（' + str(bad[:3]) + '）' if bad else ''}", not bad))
+    flat = lambda s: re.sub(r"\s+", "", s)
+    words = [flat(re.sub(r"<[^>]+>", "", (c.get("label") or c.get("value") or "").replace("&nbsp;", " "))) for d in fig for c in d.iter() if c.tag in ("mxCell", "object", "UserObject")]
+    have = flat("".join(re.findall(r"<a:t>([^<]*)</a:t>", "".join(draws))))
+    lost = [x for x in words if x and flat(x.replace("&", "&amp;")) not in have]
+    out.append((f"Excel 版: 図の文字が、全部 Excel の図形にある{'（無い: ' + str(lost[:3]) + '）' if lost else ''}", len(words) > 50 and not lost))
+    rels = z.read("xl/drawings/_rels/drawing1.xml.rels").decode("utf-8")
+    out.append(("Excel 版: 出典・引用は代替テキストに、別ページへのリンクはシートへのリンクになる",
+                "出典: " in draws[1] and 'descr="' in draws[1] and all(f"#'{n}'!A1" in html_text(rels) for n in names[1:])))
+    cross = [("start", "D1"), ("D1", "P1"), ("D1", "P2"), ("P1", "D2"), ("D2", "P3"), ("D2", "P4"), ("P2", "P5"), ("P3", "P5"), ("P4", "P5"), ("P5", "end")]
+    worst, jumps = [], 0
+    for fl in (mini_flow(cross), mini_flow(cross, {i: "b" for i in ("P2", "P3")}), mini_flow([("start", "P1"), ("P1", "D1"), ("D1", "P2"), ("D1", "P1"), ("P2", "D2"), ("D2", "end"), ("D2", "P1")], {"D2": "b"}, files=[("P2", "in"), ("P2", "out")])):
+        _d, page = draw_mini(good, fl)
+        import build_drawio as B
+        xml = ET.fromstring(B.render("x.drawio", [page])[0]).find("diagram")
+        gaps, sh = excel_gaps(xml)
+        worst, jumps = worst + gaps, jumps + sh.stats["jumps"]
+    out.append((f"Excel 版: 交わる線は、交点で切って、半円の図形を挟む（{jumps} か所）。またいだ線も、道は draw.io と同じ{'（' + str(worst[:3]) + '）' if worst else ''}", jumps > 0 and not worst))
+    again = X.members(path)
+    run("build_excel_flow.py", w)
+    code, text = run("check_flow.py", w, "--stage", "drawio")
+    out.append(("Excel 版: 作り直しても同じ中身。図と合っていれば、点検は FAIL 0", X.members(path) == again and code == 0 and "0 FAIL" in text))
+    edit(w / "flows/F01.flow.json", lambda f: node(f, "P-001").update(label="別の作業を確かめる"))
+    _code, text = run("status.py", w)
+    todo = next((ln for ln in text.splitlines() if "build_drawio.py" in ln), "")
+    out.append(("Excel 版: out/ にあれば、次にやること（status・run）の書き出しの並びに、図のすぐあとで入る", "build_drawio.py" in todo.split("build_excel_flow.py")[0] and "build_excel_flow.py" in todo))
+    run("build_drawio.py", w)
+    code, text = run("check_flow.py", w, "--stage", "drawio", "--all-lines")
+    out.append(("Excel 版: 図を書き出し直して、Excel を作り直していないと FAIL", code == 1 and any(ln.startswith("FAIL") and "業務フロー_as-is.xlsx: もとの図（.drawio）と違う" in ln for ln in text.splitlines())))
+    return out
+
+
+def html_text(s):
+    import html
+    return html.unescape(s)
 
 
 def form_tests(tmp, good):
@@ -6026,7 +6266,7 @@ def main():
             ("階層と業務分類に、結び付きと根拠が載る", "詳しくしている" in (good / "out" / "階層と業務分類.md").read_text(encoding="utf-8")),
             ("まとめた確認事項は、対象のノードを並べて載る", "| P-001・P-002 |" in (good / "out" / "確認事項一覧.md").read_text(encoding="utf-8")),
         ]
-        for name, passed in looks + matrix_looks(good) + title_tests(tmp, good) + axis_tests(tmp) + heading_tests(tmp) + pointer_tests(tmp, good) + draft_tests(tmp) + form_tests(tmp, good) + unit_tests() + code_tests() + vba_stmt_tests() + io_fix_tests() + lang_tests() + code_pipeline_tests(tmp) + call_run_tests(tmp) + narrow_tests(tmp) + template_tests(tmp, good) + time_tests(tmp, good) + two_actions_tests(tmp, good) + shown_tests(tmp, good) + supply_tests(tmp, good) + review_tests(tmp, good) + big_tests(tmp, good) + volume_tests() + skill_dir_tests() + access_tests(tmp) + direct_tests(tmp) + sample_fix_tests(tmp) + tree_tests(tmp) + tree_rule_tests(tmp) + review_fix_tests(tmp) + schema_tests(tmp, good) + review_gate_tests(tmp, good) + output_check_tests(tmp, good) + answer_tests(tmp, good) + gate_tests(tmp, good) + mech_tests(tmp, good) + size_tests(tmp, good) + link_chain_tests(tmp, good) + link_place_tests(tmp, good):
+        for name, passed in looks + matrix_looks(good) + title_tests(tmp, good) + axis_tests(tmp) + heading_tests(tmp) + pointer_tests(tmp, good) + draft_tests(tmp) + form_tests(tmp, good) + unit_tests() + code_tests() + vba_stmt_tests() + io_fix_tests() + lang_tests() + code_pipeline_tests(tmp) + call_run_tests(tmp) + narrow_tests(tmp) + template_tests(tmp, good) + time_tests(tmp, good) + two_actions_tests(tmp, good) + shown_tests(tmp, good) + supply_tests(tmp, good) + review_tests(tmp, good) + big_tests(tmp, good) + volume_tests() + skill_dir_tests() + access_tests(tmp) + direct_tests(tmp) + sample_fix_tests(tmp) + tree_tests(tmp) + tree_rule_tests(tmp) + review_fix_tests(tmp) + schema_tests(tmp, good) + review_gate_tests(tmp, good) + output_check_tests(tmp, good) + answer_tests(tmp, good) + gate_tests(tmp, good) + mech_tests(tmp, good) + size_tests(tmp, good) + link_chain_tests(tmp, good) + link_place_tests(tmp, good) + spread_tests(good) + excel_tests(tmp, good):
             print(f"{'OK  ' if passed else 'SKIP' if passed is None else 'NG  '} {name}")   # None は、道具が無くて飛ばした（合格に数えない）
             ok = ok and passed is not False
             skipped += passed is None

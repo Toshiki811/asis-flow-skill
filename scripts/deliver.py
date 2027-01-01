@@ -9,14 +9,14 @@
     門では、次の WARN も FAIL にする: 文章の中で資料を ID で呼んでいる／業務マトリクス一覧に計算の結果が保存されていない／
     紐付け・関係・「続く」の根拠の文が出典のページに無い／読めない・曖昧な所の確認事項が無い／引用が原典と完全には一致しない／同じ手順を 2 つのフローに描いている／
     業務マトリクス一覧に、まだ取り込んでいない人の値がある（書き出し直す。現状の処理時間の写しの前に取り込む）
-  2 図・業務マトリクス一覧・報告書が、もとのデータ（人が入れた値・採否表を含む）より新しい
+  2 図・業務マトリクス一覧・報告書が、もとのデータ（人が入れた値・採否表を含む）より新しい。図の Excel 版があれば、図より新しい
   3 PNG が、いまの図より新しく、全ページある（draw.io が無ければ作れないので、通らない）
   4 照合シートが全フロー分あり、フロー・PNG より新しい（採否表のある図は見ない。照合に出したシートは作り直さない。照合のあとの直しは差分照合）
   5 原典照合（工程 8）が、全部の図で済んでいる（採否表・採否の記入・支持率 95% 以上は check_flow --stage review）
-やり直し: 2〜4 と「書き出し直す」と言う FAIL は、門が書き出しをやり直して（連鎖の順: build_drawio → build_activity → check_layout（PNG）→
+やり直し: 2〜4 と「書き出し直す」と言う FAIL は、門が書き出しをやり直して（連鎖の順: build_drawio →（図の Excel 版が out/ にあれば build_excel_flow）→ build_activity → check_layout（PNG）→
 build_matrix → build_reports → make_compare）、もう一度見る（2 回まで）。データを直す必要があるもの（ほかの FAIL・照合がまだ）は止めて、
 直す工程とコマンド（status.py と同じ）を出す。人が入れた値を取り込めないブック（開いたまま・列を動かした）も、書き出しが止まり、門も止まる。
-通ったら: out/納品の数.md・.json を書き、出力先の 納品物/ に図・PNG・業務マトリクス一覧・確認事項一覧・出典対応表・階層と業務分類を、
+通ったら: out/納品の数.md・.json を書き、出力先の 納品物/ に図（Excel 版が out/ にあれば、それも）・PNG・業務マトリクス一覧・確認事項一覧・出典対応表・階層と業務分類を、
 作業の記録/ にチェック結果・照合シート・採否表・納品の数・現状の処理時間の写し（BPR の比較の基準。基準の表の版つき）を写す。出力先に、いまの一式に無いファイル（前の納品物の残り）があれば、写さずに止まる
 （消さない。別の出力先を指定するか、人が片付けてから）。
 納品の数: 資料・ページ・フロー・ノードの数、網羅率、引用照合率（完全一致の率も）、推定の数、確認事項の重要度別の件数（回答済みで残っているもの）、
@@ -81,6 +81,9 @@ def stale(work):
     for p in drawio + ([out / ACT_FIG] if acts else []):
         if old(p, src):
             said.append(f"{p.name} が無い・もとのデータより古い")
+    for p in sorted(out.glob(f"{FLOW_FIG}*.xlsx")):                  # 図の Excel 版（任意）
+        if old(p, p.with_suffix(".drawio").stat().st_mtime if p.with_suffix(".drawio").exists() else 0):
+            said.append(f"{p.name} が図より古い")
     if flows or acts:
         book = out / MATRIX_BOOK
         if old(book, max(src, newest([work / "times.json", work / "answers.json"]))):
@@ -107,7 +110,8 @@ def stale(work):
 def chain(work):
     """書き出しを、決まった順に回す。人が入れた値を守るために書き出しが止まったら、その理由を返す（門も止まる）"""
     flows, acts = load_flows(work), activities(work)
-    steps = ([("build_drawio.py", ["--split"] if split_figs(work / "out") else [])] if flows else []) + ([("build_activity.py", [])] if acts else []) \
+    steps = ([("build_drawio.py", ["--split"] if split_figs(work / "out") else [])] if flows else []) \
+        + ([("build_excel_flow.py", [])] if flows and any((work / "out").glob(f"{FLOW_FIG}*.xlsx")) else []) + ([("build_activity.py", [])] if acts else []) \
         + [("check_layout.py", []), ("build_matrix.py", []), ("build_reports.py", [])] + ([("make_compare.py", ["--skip-reviewed"])] if flows else [])   # 照合に出した図のシートは、作り直さない（stale と同じ）
     for script, args in steps:
         code, text = run(script, work, *args)

@@ -7,7 +7,7 @@
   2ページ目以降: アクティビティ図を1枚ずつ（番号の順）。レーンは 操作者／プログラム（システム名）／外部。箱・ひし形の右下（枠の外）に、もとのソースの場所（モジュールと行）
 配置・線・確認事項の番号・出典の出し方は、業務フローの図（build_drawio.py）と同じ部品を使う。形だけ UML のアクティビティ図にする
 （開始は黒丸、終了は二重丸、処理は角の丸い箱、判断はひし形、別ページの処理の呼び出しは左右に縦線）。
-形・色・字・寸法・凡例の文は、テンプレート（assets/アクティビティ図_テンプレート.drawio）のもの。harvest_template.py が assets/activity_styles.json に抜き出す。
+形・色・字・寸法は、テンプレート（assets/アクティビティ図_テンプレート.drawio）のもの。harvest_template.py が assets/activity_styles.json に抜き出す。
 分かれた道を横に並べる配置は、機械が決める。
 PNG は check_layout.py が書き出す（out/png/アクティビティ図_pNN_act-A-02-1.png）。
 """
@@ -19,8 +19,8 @@ import sys
 
 import build_drawio as B
 from check_layout import page_problems
-from code_struct import TIER_LABEL, LANG_LABEL, cite
-from common import ASSETS, collect_questions, flow_key, load, load_flows, manifest, try_load, unlinked_note, work_dir
+from code_struct import LANG_LABEL, TIER_LABEL
+from common import ASSETS, collect_questions, flow_key, load, load_flows, manifest, try_load, work_dir
 from systems import Ledger, has_ledger, placed
 
 OUT = "アクティビティ図.drawio"
@@ -46,23 +46,17 @@ def load_activities(work):
     return sorted(out, key=key)
 
 
-def text_box(page, cid, x, y, w, lines, style):
-    h = 16 + sum(max(1, B.n_lines(B.html.unescape(ln.replace("<b>", "").replace("</b>", "")), w - 14, 10)) for ln in lines) * 14
-    page.vertex(cid, "<br>".join(lines), style, x, y, w, h)
-    return y + h
-
-
 class ActivityDrawing(B.FlowDrawing):
-    """アクティビティ図1枚。データの形と線の引き方は業務フローと同じ。形・題・凡例・情報欄を差し替え、分岐の先を横に並べる（レーンの中を列に分ける）"""
+    """アクティビティ図1枚。データの形と線の引き方は業務フローと同じ。形・題を差し替え、分岐の先を横に並べる（レーンの中を列に分ける）"""
 
     def __init__(self, act, ctx, cap=COLS):
         from review import figure_mark
         mark = figure_mark(act)                                      # 描く前の activity.json の中身の印（照合に出す版と、書き出した図をそろえる）
-        look = {"system": "role", "external": "system"}             # 色: プログラムのレーンは担当と同じ配色、外部は灰色（破線の箱）
+        look = {"system": "role", "external": "system"}             # 色: プログラムのレーンは担当と同じ配色、外部は灰色
         act = dict(act, lanes=[dict(l, kind=look.get(l.get("kind"), l.get("kind"))) for l in act["lanes"]])
         self.cap = cap                                               # 1レーンの列の数の上限（1 なら、列を分けない＝縦一列）
         super().__init__(act, ctx)
-        self.A = self.S                                              # アクティビティ図のテンプレートから抜いたスタイル一式（開始・終了・凡例の文も、ここ）
+        self.A = self.S                                              # アクティビティ図のテンプレートから抜いたスタイル一式（開始・終了の形も、ここ）
         self.draft = sum(1 for n in act["nodes"] if n.get("unnamed"))    # 名前の付いていない箱の数（あれば、下書き）
         self.page = B.Page(f"act-{act['flow_id']}", (DRAFT if self.draft else "") + f"{act['flow_id']} {act['name']}"[:60], self.S["model"])
         self.page.mark = mark
@@ -80,6 +74,7 @@ class ActivityDrawing(B.FlowDrawing):
                     L["x0"], L["header_y"] - 52, max(sum(self.vw), 600), 30)
         page.vertex("to-overview", "◀ システムと起動点の一覧へ", B.add_style(S["text_style"], self.ext["link_text"]), L["x0"], L["header_y"] - 24, 200, 18,
                     attrs={"link": "data:page/id,systems"})
+        page.vertex("origin", B.small(origin(self.fl, self.ctx), S), S["text_style"], L["x0"] + 210, L["header_y"] - 24, 380, 18)
 
     def node_style(self, n):
         if n["type"] in ("start", "end"):
@@ -98,25 +93,24 @@ class ActivityDrawing(B.FlowDrawing):
     def draw_nodes(self):
         super().draw_nodes()
         for n in self.main:                                          # 終了の種類（途中で終わる）は、丸の右に小さく書く（丸の下は、横の線が走る）
-            if n["type"] == "end" and n.get("label") not in (None, "", "終了"):
-                g = self.geo[n["id"]]
+            at = self.end_note(n)
+            if at:
                 text = re.sub(r"^終了（(.+)）$", r"\1", n["label"])
-                self.page.vertex(f"cap-{n['id']}", B.small(text, self.S), self.S["text_style"] + "align=left;", g[0] + g[2] + 5, g[1] + (g[3] - 14) / 2, 84, 14)
+                self.page.vertex(f"cap-{n['id']}", B.small(text, self.S), self.S["text_style"] + "align=left;", *at)
 
-    def build(self):
-        self.measure()
-        self.place()
-        self.draw_lanes()
-        self.draw_nodes()
-        self.draw_files()
-        self.draw_edges()
-        self.draw_badges()
-        px = self.lx(len(self.vw)) + self.S["legend_gap"]
-        w = self.A["legend_width"]
-        y = text_box(self.page, "legend-a", px, self.L["header_y"], w, self.A["legend_lines"], self.A["legend_style"])
-        text_box(self.page, "info", px, y + 20, w, info_lines(self.fl, self.ctx), self.S["info_style"])
-        B.anchors(self.page, self.ext)
-        return self.page
+    def extra_boxes(self):
+        return super().extra_boxes() + [[*self.end_note(n)] for n in self.main if self.end_note(n)]
+
+    def end_note(self, n):
+        """終了の種類の字の場所 [x, y, 幅, 高さ]（ふつうの終了・ほかのノードは None）"""
+        if n["type"] != "end" or n.get("label") in (None, "", "終了"):
+            return None
+        g = self.geo[n["id"]]
+        return [g[0] + g[2] + 5, g[1] + (g[3] - 14) / 2, 84, 14]
+
+    def draw_notes(self):
+        """確認事項だけの欄（無ければ、欄も無い）。凡例は置かない。図の概要・起動方法・使われる業務・もとのコードは「システムと起動点の一覧」、行の網羅は点検の結果に出る"""
+        super().draw_notes()
 
 
 def activity_page(act, ctx, note=print):
@@ -126,56 +120,19 @@ def activity_page(act, ctx, note=print):
     while True:
         d = ActivityDrawing(act, ctx, cap)
         page = d.build()
-        bad = [text for kind, text in page_problems({"nodes": page.nodes, "edges": page.edges, "captions": page.captions}) if kind == "fail"]
+        bad = [text for kind, text in page_problems(page.layout()) if kind == "fail"]
         if not bad or cap == 1:
             return page
         cap = max(1, min(cap, max(d.ncol)) - 1)                      # 使った列より1つ少なく
         note(f"  {act['flow_id']}: 横に並べると、線・箱が重なる所がある（{len(bad)} か所）。列を {cap} つまでにして描き直す")
 
 
-def info_lines(act, ctx):
-    led, lab = ctx["ledger"], B.labels()
-    st = led.structs.get(act["project"]) or {}
-    procs = {p["id"]: p for p in st.get("procedures") or []}
-    out = [f"<b>{B.esc(act['flow_id'])}　{B.esc(act['name'])}</b>"]
-    if act.get("summary"):
-        out.append(B.esc(act["summary"]))
-    out.append(f"システム: {B.esc(act['system']['name'])}")
-    out.append(f"起動方法: {B.esc(act.get('trigger', ''))}")
-    used = [f"{F} {n['id']}" for F, n in ctx["boxes"].get(act["flow_id"], [])]
-    callers = [a["flow_id"] for a in ctx["activities"] for n in a["nodes"] if n.get("link_flow") == act["flow_id"]]
-    out.append("<b>使われる業務</b>")
-    out.append(("業務フロー " + "・".join(used)) if used else ("ほかの処理から呼ばれる: " + "・".join(dict.fromkeys(callers))) if callers
-               else unlinked_note(ctx["manifest"]) + "。確認事項を参照")
-    out.append("<b>もとのコード</b>")
-    for pid in act.get("scope") or []:
-        p = procs.get(pid)
-        if p:
-            m = next((x for x in st["modules"] if x["name"] == p["module"]), {})
-            doc = next((c["doc_id"] for c in cite(st, p["module"], *p["lines"])), m.get("doc_id", ""))   # 定義とコードが別の資料に分かれたモジュールは、その行のある資料
-            out.append(f"{B.esc(lab.join(doc, '「' + p['module'] + '」'))}{p['lines'][0]}〜{p['lines'][1]} 行（{B.esc(p['name'])}）")
-    lang = "accessmacro" if (procs.get(act.get("procedure")) or {}).get("kind") == "macro" else st.get("language", "")
-    out.append(f"構造の取り出し: {TIER_LABEL.get(act.get('tier'), '')}（{LANG_LABEL.get(lang, lang)}）")
-    lines = act.get("lines") or []
-    n_all = sum(len(o["lines"]) for o in lines)
-    n_off = sum(len(o["lines"]) for o in lines if o["state"] == "excluded")
-    out.append("<b>行の網羅</b>")
-    out.append(f"実行文 {n_all} 行 ＝ 図に入れた {n_all - n_off} 行 ＋ 対象外 {n_off} 行")
-    why = {}
-    for o in lines:
-        if o["state"] == "excluded":
-            why[o.get("reason", "")] = why.get(o.get("reason", ""), 0) + len(o["lines"])
-    if why:
-        out.append("対象外の内訳: " + "、".join(f"{B.esc(k)} {v} 行" for k, v in why.items()))
-    folded = [b for b in act.get("branches") or [] if b["state"] == "folded"]
-    if folded:
-        out.append(f"畳んだ分岐・繰り返し {len(folded)} か所（" + "、".join(dict.fromkeys(B.esc(b.get("reason", "")) for b in folded)) + "）")
-    myq = [q for q in ctx["questions"] if q.get("flow") == act["flow_id"]]
-    out.append(f"<b>確認事項 {len(myq)} 件</b>" + ("（確認事項一覧を参照）" if myq else ""))
-    out += [f"{q['id']}［{B.SEV.get(q['severity'], q['severity'])}］{B.esc(q['question'][:60])}" for q in myq[:10]]
-    out.append(f"作成: {ctx['today']}（asis-flow-skill）")
-    del lab
-    return out
+def origin(act, ctx):
+    """構造の取り出し方（機械が構文から・行の形から・LLM の読取）と、言語。図の題の下に書く（決まり 6.17）"""
+    st = ctx["ledger"].structs.get(act["project"]) or {}
+    proc = next((p for p in st.get("procedures") or [] if p["id"] == act.get("procedure")), {})
+    lang = "accessmacro" if proc.get("kind") == "macro" else st.get("language", "")
+    return f"構造の取り出し: {TIER_LABEL.get(act.get('tier'), '')}（{LANG_LABEL.get(lang, lang)}）"
 
 
 TH = 'style="border:1px solid #666666;padding:4px;background:#dae8fc;text-align:left"'
@@ -250,7 +207,7 @@ def main():
     ap.add_argument("--styles", default=str(ASSETS / STYLES), help="アクティビティ図のテンプレートから抜いたスタイル（harvest_template.py --activity の出力）")
     a = ap.parse_args()
     work = work_dir(a.work)
-    if not isinstance(load(a.styles), dict) or "legend_lines" not in load(a.styles):
+    if not isinstance(load(a.styles), dict) or "start_end_size" not in load(a.styles):
         sys.exit(f"{a.styles} が無い・アクティビティ図のスタイルでない（python3 scripts/harvest_template.py で、テンプレートから作り直す）")
     if not has_ledger(work):
         sys.exit("structure/systems.json が無い（プログラムのソースが無ければ、アクティビティ図は作らない）")

@@ -8,14 +8,16 @@
 テンプレートを差し替えたら、これを実行し直す。図のスタイルはここで抜いたものだけを使う
 （check_flow.py が、生成した図のスタイルがここに無いものを FAIL にする）。
 要素は id ではなく形で見分ける: 見出し（太字 14pt の四角）と背景（opacity 付き）の組＝レーン、楕円＝開始・終了、
-角丸＝プロセス、角丸＋破線＝システム処理、ひし形＝判断、shape=note＝ファイル、線は破線の種類で 通常／システム連携／参照。
-テンプレートに無い表現（推定・確認事項の番号・別ページへのリンク）は、テンプレートの色だけを使って extensions に定義する。
+角丸＝プロセス、角丸で名前が「S-」で始まる（または破線の）箱＝システム処理、ひし形＝判断、shape=note＝ファイル。
+線は、開いた矢じり＝参照、ほか＝通常（色はどれも同じでよい。通常と違う色の線があれば、それをシステムとの線に使う）。
+テンプレートに無い表現（推定・確認事項の番号・別ページへのリンク）は、extensions に定義する。凡例は置かない（前の版のテンプレートに凡例があっても、読み飛ばす）。
 アクティビティ図のテンプレート（assets/アクティビティ図_テンプレート.drawio）は、同じ形の決まりに、次を足したもの:
-  レーンは左から 操作者／プログラム／外部（角丸＋破線のノードがあるレーン）。開始＝shape=startState、終了＝shape=endState、
-  別ページの処理の呼び出し＝角丸＋shape=process、凡例＝id が legend で始まる文字の箱（文は、ここに書いたものがそのまま出る。1行を <br> で区切る）。
+  レーンは左から 操作者／プログラム／外部（名前が「S-」で始まる箱があるレーン）。開始＝shape=startState、終了＝shape=endState、
+  別ページの処理の呼び出し＝角丸＋shape=process。
   処理の箱の角の丸み（absoluteArcSize・arcSize）は、処理の箱だけに掛かる。分かれた道を横に並べる配置は、機械が決める（テンプレートでは決まらない）。
 """
 import argparse
+import collections
 import pathlib
 import re
 import sys
@@ -54,14 +56,19 @@ def find_lanes(V):
     return headers, containers
 
 
+def is_system(c):
+    """システム処理の箱の見本か: 名前が「S-」で始まる。破線の箱（前のテンプレート）も"""
+    return re.sub(r"<[^>]+>", "", c.get("value") or "").strip().startswith("S-") or sdict(c.get("style")).get("dashed") == "1"
+
+
 def lane_palettes(headers, containers, rounded):
-    """レーンごとの配色（見出し・背景・プロセスのスタイル）。角丸＋破線のノードがあるレーンは、システムのレーン"""
+    """レーンごとの配色（見出し・背景・プロセスのスタイル）。システム処理の箱があるレーンは、システムのレーン"""
     palettes, system = [], None
     for hc, hst, hg in headers:
         cont = next((c for c, _s, g in containers if abs(g["x"] - hg["x"]) < 1), None)
         nodes = [(c, st, g) for c, st, g in rounded if in_lane(g, hg)]
-        proc = next((c for c, st, _g in nodes if st.get("dashed") != "1"), None)
-        sysn = next((c for c, st, _g in nodes if st.get("dashed") == "1"), None)
+        proc = next((c for c, _st, _g in nodes if not is_system(c)), None)
+        sysn = next((c for c, _st, _g in nodes if is_system(c)), None)
         pal = {"name": hc.get("value"), "fill": hst.get("fillColor"), "stroke": hst.get("strokeColor"),
                "header_style": hc.get("style"), "container_style": cont.get("style") if cont is not None else ""}
         if proc is not None:
@@ -81,46 +88,40 @@ def lane_palettes(headers, containers, rounded):
             st["fillColor"], st["strokeColor"] = p["fill"], p["stroke"]
             p["process_style"] = ";".join(k if v == "" else f"{k}={v}" for k, v in st.items()) + ";"
     if system is None:
-        sys.exit("システムのレーン（角丸＋破線のノードがあるレーン）が見つからない")
+        sys.exit("システムのレーン（名前が「S-」で始まる角丸の箱があるレーン）が見つからない")
     return palettes, system
 
 
 def edge_styles(E):
-    """線の見本を、破線の種類で見分ける: 通常／ラベルつき／システム連携（破線）／参照（点線）"""
+    """線の見本を見分ける: 参照（開いた矢じり）／ラベルつき／通常（いちばん多い色）。色はどれも同じでよい。
+    システムとの線は、通常と違う色（前の版は破線）の見本があればそれ、無ければ通常の線と同じ"""
     flow = flow_label = system_edge = ref = None
+    colors = collections.Counter(sdict(c.get("style")).get("strokeColor") for c in E if sdict(c.get("style")).get("endArrow") != "open")
+    usual = colors.most_common(1)[0][0] if colors else None
     for c in E:
         st = sdict(c.get("style"))
-        if st.get("dashed") == "1":
-            if st.get("endArrow") == "open" or st.get("dashPattern", "").startswith("3"):
-                ref = ref or c.get("style")
-            else:
-                system_edge = system_edge or c.get("style")
+        if st.get("endArrow") == "open" or (st.get("dashed") == "1" and st.get("dashPattern", "").startswith("3")):
+            ref = ref or c.get("style")
+        elif st.get("dashed") == "1" or st.get("strokeColor") != usual:
+            system_edge = system_edge or c.get("style")
         elif (c.get("value") or "").strip():
             flow_label = flow_label or c.get("style")
         else:
             flow = flow or c.get("style")
-    if None in (flow, system_edge, ref):
-        sys.exit("線の見本（通常・システム連携の破線・参照の点線）のどれかがテンプレートに無い")
-    return {"flow": flow, "flow_label": flow_label or flow, "system": system_edge, "ref": ref}
+    if None in (flow, ref):
+        sys.exit("線の見本（通常・参照（開いた矢じり））のどちらかがテンプレートに無い")
+    return {"flow": flow, "flow_label": flow_label or flow, "system": system_edge or flow, "ref": ref}
 
 
-def legend_cells(cells):
-    """凡例の部品（id が legend で始まるセル）を、そのまま置き直せる形で"""
-    out = []
-    for c in cells:
-        if (c.get("id") or "").startswith("legend"):
-            g = c.find("mxGeometry")
-            out.append({"id": c.get("id"), "value": c.get("value") or "", "style": c.get("style") or "",
-                        "vertex": c.get("vertex") == "1", "edge": c.get("edge") == "1", "parent": c.get("parent"),
-                        "source": c.get("source"), "target": c.get("target"),
-                        "geometry": {k: g.get(k) for k in ("x", "y", "width", "height", "relative") if g.get(k) is not None}})
-    return out
+RED, BLUE = "#b85450", "#0066CC"                                     # 推定の箱の枠・確認事項の番号の赤、別の図への番号の字の青
 
 
 def extensions(red, yellow, blue):
-    """テンプレートに無い表現。色はテンプレートのもの（参照線の赤・ファイルの黄・システム連携の線の青）だけを使う"""
+    """テンプレートに無い表現。黄はファイルの色、赤・青は、線の見本がその色ならそれ（無ければ既定の色）"""
     return {
-        "inferred": f"dashed=1;dashPattern=4 3;strokeColor={red};",
+        "inferred": f"strokeColor={red};strokeWidth=2;",
+        "line_jump": "jumpStyle=arc;jumpSize=10;",                   # 交わる線は、半円でまたぐ
+        "joint": "triangle;strokeColor=none;",                       # 合流の矢印（色は、その線の色）
         "badge": f"ellipse;whiteSpace=wrap;html=1;fillColor={yellow};strokeColor={red};fontSize=9;fontStyle=1;fontColor={red};",
         "subprocess": "shape=process;size=0.07;",
         "edge_label_bg": "labelBackgroundColor=#FFFFFF;",
@@ -140,14 +141,12 @@ def join(st):
     return ";".join(k if v == "" else f"{k}={v}" for k, v in st.items()) + ";"
 
 
-def activity_extras(out, V, cells):
-    """アクティビティ図だけの形: 開始・終了・処理の箱の角・別ページの処理の呼び出し・凡例の文"""
+def activity_extras(out, V):
+    """アクティビティ図だけの形: 開始・終了・処理の箱の角・別ページの処理の呼び出し"""
     shape = lambda name: next((c for c in V if sdict(c.get("style")).get("shape") == name), None)
     start, end, sub = shape("startState"), shape("endState"), shape("process")
-    legend = next((c for c in cells if (c.get("id") or "").startswith("legend") and "text" in sdict(c.get("style")) and (c.get("value") or "").strip()), None)
-    if None in (start, end, sub, legend):
-        sys.exit("開始（shape=startState）／終了（shape=endState）／別ページの処理の呼び出し（角丸＋shape=process）／凡例（id が legend で始まる文字の箱）の"
-                 "どれかが、アクティビティ図のテンプレートに無い")
+    if None in (start, end, sub):
+        sys.exit("開始（shape=startState）／終了（shape=endState）／別ページの処理の呼び出し（角丸＋shape=process）のどれかが、アクティビティ図のテンプレートに無い")
     arc = {}
     for pal in out["palettes"] + [out["system_palette"]]:            # 角の丸みを、処理の箱のスタイルから分ける（呼び出しの箱・外部の箱には掛けない）
         for key in ("process_style", "system_style"):
@@ -159,9 +158,6 @@ def activity_extras(out, V, cells):
     out["start"], out["end"] = start.get("style"), end.get("style")
     out["start_end_size"] = [geom(start)["width"], geom(start)["height"]]
     out["extensions"]["subprocess"] = f"shape=process;size={sdict(sub.get('style')).get('size', '0.07')};"
-    out["legend_lines"] = [ln for ln in re.split(r"<br\s*/?>", legend.get("value")) if ln.strip()]
-    out["legend_style"], out["legend_width"] = legend.get("style"), geom(legend)["width"]
-    out["legend"] = []                                               # 業務フローの凡例（部品を置き直す形）は、使わない
 
 
 def harvest(template, activity=False):
@@ -182,8 +178,8 @@ def harvest(template, activity=False):
     start = first(lambda s: "ellipse" in s)
     decision = first(lambda s: "rhombus" in s)
     note = first(lambda s: s.get("shape") == "note")
-    proc_c = next(c for c, st, g in rounded if st.get("dashed") != "1")
-    sys_c = next(c for c, st, g in rounded if st.get("dashed") == "1")
+    proc_c = next(c for c, _st, _g in rounded if not is_system(c))
+    sys_c = next(c for c, _st, _g in rounded if is_system(c))
     info = next((c for c in V if "text" in sdict(c.get("style")) and sdict(c.get("style")).get("fillColor", "none") != "none"
                  and not (c.get("id") or "").startswith("legend")), None)
     if None in (start, decision, note):
@@ -194,11 +190,10 @@ def harvest(template, activity=False):
     cg0 = next(g for c, _s, g in containers if abs(g["x"] - hg0["x"]) < 1)
     pg, ng = geom(proc_c), geom(note)
     lane_x = lambda g: next(h[2] for h in headers if in_lane(g, h[2]))["x"]
-    proc_ys = sorted(g["y"] for c, st, g in rounded if st.get("dashed") != "1")
+    proc_ys = sorted(g["y"] for c, _st, g in rounded if not is_system(c))
     pitches = [b - a_ for a_, b in zip(proc_ys, proc_ys[1:]) if b - a_ > 0]
-    legend = legend_cells(cells)
-    legend_root = next((x for x in legend if x["parent"] == "1"), None)
-    red = sdict(edges["ref"]).get("strokeColor", "#b85450")
+    usual = sdict(edges["flow"]).get("strokeColor")
+    own = lambda k, d: next((c for c in [sdict(edges[k]).get("strokeColor")] if c and c != usual), d)   # 通常の線と違う色だけを採る
     yellow = sdict(note.get("style")).get("fillColor", "#fff2cc")
     text_style = next((c.get("style") for c in cells if "text" in sdict(c.get("style")) and sdict(c.get("style")).get("fillColor") == "none"),
                       "text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontSize=10;")
@@ -218,14 +213,12 @@ def harvest(template, activity=False):
                  "system": sys_c.get("style")},
         "size": {"process": size(proc_c), "system": size(sys_c), "decision": size(decision), "start_end": size(start), "file": size(note)},
         "edge": edges,
-        "legend": legend,
-        "legend_gap": (float(legend_root["geometry"]["x"]) - (headers[-1][2]["x"] + headers[-1][2]["width"])) if legend_root else 60,
         "info_style": info.get("style") if info is not None else text_style,
         "text_style": text_style,
-        "extensions": extensions(red, yellow, sdict(edges.get("system", "")).get("strokeColor", "#0066CC")),
+        "extensions": extensions(own("ref", RED), yellow, own("system", BLUE)),
     }
     if activity:
-        activity_extras(out, V, cells)
+        activity_extras(out, V)
     return out
 
 
@@ -244,7 +237,6 @@ def main():
         print(f"テンプレート {out['template']} → {dest}")
         print(f"  レーン: 幅 {out['lane']['width']:.0f}・左端 {out['lane']['x0']:.0f}・行の間隔 {out['lane']['row_pitch']:.0f}")
         print(f"  配色 {len(out['palettes'])} 種（{', '.join(p['fill'] for p in out['palettes'])}）＋{'外部' if activity else 'システム'} {out['system_palette']['fill']}")
-        print(f"  凡例の{'行' if activity else '部品'} {len(out['legend_lines'] if activity else out['legend'])} 個")
 
 
 if __name__ == "__main__":

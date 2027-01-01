@@ -16,7 +16,7 @@ import re
 import subprocess
 import sys
 
-from common import ACT_FIG, DELIVERABLES, MATRIX_BOOK, NUMBERS_FILE, REPORTS, all_pages, card_json, is_code_page, load, split_figs, try_load
+from common import ACT_FIG, DELIVERABLES, FLOW_FIG, MATRIX_BOOK, NUMBERS_FILE, REPORTS, all_pages, card_json, is_code_page, load, split_figs, try_load
 from validate import files_of, validate_file
 
 S = pathlib.Path(__file__).resolve().parent
@@ -246,6 +246,7 @@ class Status:
                  + ("・業務マトリクス一覧なし" if not book.exists() else "・業務マトリクス一覧" + ("（flow.json のほうが新しい）" if old_book else "")))
         if self.ready and (not drawio or stale or need_act):
             self.todo.append(f"python3 scripts/quotes.py fill -w {W} && python3 scripts/renumber.py -w {W} && python3 scripts/build_drawio.py -w {W}{' --split' if split_figs(out) else ''} "
+                             + (f"&& python3 scripts/build_excel_flow.py -w {W} " if out.exists() and any(out.glob(f"{FLOW_FIG}*.xlsx")) else "")
                              + (f"&& python3 scripts/build_activity.py -w {W} " if self.acts else "")
                              + f"&& python3 scripts/check_layout.py -w {W} && python3 scripts/build_matrix.py -w {W} && python3 scripts/check_flow.py -w {W}"
                              + "    # 連鎖の順は納品の門と同じ（図 → PNG → 業務マトリクス一覧。PNG へのリンクが初回から付く）")
