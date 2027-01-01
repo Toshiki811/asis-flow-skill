@@ -185,7 +185,7 @@ def cmd_run(client, a):
     if "session_id" in state:
         sys.exit("前のセッションが残っている。続けるなら reply、やり直すなら cleanup --session-only のあとで run")
     if "file_id" not in state:
-        state["file_id"] = client.files.upload(file=("input.zip", sample_zip(), "application/zip")).id
+        state["file_id"] = client.beta.files.upload(file=("input.zip", sample_zip(), "application/zip")).id
         save(state)
     # (4) セッション: 1件の仕事。アプリでは「利用者が資料を1回アップロードする」ごとに1つ作る
     session = client.beta.sessions.create(
@@ -267,6 +267,7 @@ def follow(client, sid, start):
     events = client.beta.sessions.events
     seen = {e.id for e in events.list(sid)}     # 前の手番までの出来事（reply・more のとき）
     calls, started, stopping, failures = [], False, False, 0
+    interrupted = False                         # 中断の知らせを受けたか（別の端末の stop で止めたときも分かる）
     why = None
     while why is None:
         try:
@@ -278,6 +279,7 @@ def follow(client, sid, start):
                     for e in events.list(sid, order="asc"):
                         if why is None and e.processed_at and e.id not in seen:
                             seen.add(e.id)
+                            interrupted |= e.type == "user.interrupt"
                             why = handle(client, sid, e, calls)
                 while why is None:
                     e = next(stream, None)
@@ -288,6 +290,7 @@ def follow(client, sid, start):
                     if getattr(e, "id", None) in seen or not getattr(e, "processed_at", None):
                         continue
                     seen.add(e.id)
+                    interrupted |= e.type == "user.interrupt"
                     why = handle(client, sid, e, calls)
         except KeyboardInterrupt:
             if stopping or not started:
@@ -304,7 +307,7 @@ def follow(client, sid, start):
         except (anthropic.APIConnectionError, anthropic.APIError, ConnectionError) as err:
             failures = retry(failures, err)
     reasons = {
-        "end_turn": "中断で止まった" if stopping else "手番が終わった（返事を待っている）",
+        "end_turn": "中断で止まった" if stopping or interrupted else "手番が終わった（返事を待っている）",
         "budget_reached": "費用の上限に達して止まった",
         "retries_exhausted": "やり直しても失敗が続いて止まった",
         "refusal": "安全の仕組みが、応答を断った",
@@ -368,7 +371,7 @@ def cmd_cleanup(client, a):
             time.sleep(2)
     steps = [
         ("session_id", "セッション（履歴・コンテナ・できたファイル）を消した", client.beta.sessions.delete),
-        ("file_id", "入力のファイルを消した", client.files.delete),
+        ("file_id", "入力のファイルを消した", client.beta.files.delete),
     ]
     if not a.session_only:
         steps += [

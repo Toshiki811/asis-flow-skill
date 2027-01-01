@@ -2,11 +2,21 @@
 
 架空の「経費精算」の資料2つを渡し、工程1〜3（棚卸し → ページ化 → 階層の判定）まで動かして、**人に確かめる所（確認点①）で止める**。費用の上限は 1 ドル。アプリにしたときの動きを、いちばん安い範囲で見るための試験。
 
-> 状態（2027-01-01）: 送る内容を SDK の型で、止まり方 5 通り（手番の終わり・上限・中断・承認待ち・通信の切断）を偽のサーバーで確かめた。**本物の API では、まだ動かしていない。**
+> 状態（2027-01-01）: 送る内容を SDK の型で、止まり方（手番の終わり・上限・中断・承認待ち・通信の切断）を偽のサーバーで確かめた。**本物の API では、まだ動かしていない。**
 
 ## 動かし方
 
-Python 3.10 以上。課金先は Claude Console の組織（claude.ai の契約とは別）。Max・Ultra・Team の契約には、毎月の API クレジットが付く（[公式の説明](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers)）。
+準備（1回だけ。Python 3.10 以上）:
+
+```bash
+python3 -m pip install anthropic pymupdf python-pptx openpyxl pillow
+```
+
+```bash
+ant auth login   # または環境変数 ANTHROPIC_API_KEY。ant の入れ方: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+```
+
+キーは、チャット・このリポジトリ・スクリプトのどこにも書かない。課金先は Claude Console の組織（claude.ai の契約とは別）。Max・Ultra・Team の契約には、毎月の API クレジットが付く（[公式の説明](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers)）。
 
 | 順 | コマンド（`python3 trial/managed-agents/ma_trial.py …`） | 費用 | 何が分かるか |
 | --- | --- | --- | --- |
