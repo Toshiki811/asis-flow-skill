@@ -61,7 +61,7 @@ pip3 install pymupdf python-pptx openpyxl pillow oletools
 
 ### アプリにする試み（Managed Agents）
 
-クライアントがアプリとして使えるように、このスキルを Managed Agents（ハーネスも実行環境も Anthropic が動かす）で動かす試験が `trial/managed-agents/` にある。費用の上限つきで、架空の資料を工程3まで動かして止まる。本物の API では、まだ動かしていない（2027-01-01）。
+クライアントがアプリとして使えるように、このスキルを Managed Agents（ハーネスも実行環境も Anthropic が動かす）で動かす試験が `trial/managed-agents/` にある。費用の上限つきで、架空の資料を工程3まで動かして止まる。2027-01-01 に本物の API で1回動かし、確認点①で止まった（1.5 分・0.46 ドル）。
 
 ## 動作確認
 

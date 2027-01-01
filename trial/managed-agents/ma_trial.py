@@ -345,10 +345,12 @@ def cmd_status(client, a):
 
 def cmd_fetch(client, a):
     sid = need(load(), "session_id", "run")
+    # 入力のファイルも、セッションの側に（別の ID の）写しができて一覧に並ぶので、除く
+    given = {r.file_id for r in client.beta.sessions.retrieve(sid).resources if r.type == "file"}
     got = []
     for wait in (0, 2, 4):                        # 止まってから一覧に出るまで、数秒かかることがある
         time.sleep(wait)
-        got = [f for f in client.beta.files.list(scope_id=sid, betas=[BETA]) if f.downloadable]
+        got = [f for f in client.beta.files.list(scope_id=sid, betas=[BETA]) if f.downloadable and f.id not in given]
         if got:
             break
     if not got:
