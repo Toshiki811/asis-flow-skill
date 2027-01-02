@@ -5,3 +5,6 @@ __pycache__/
 .~lock.*#
 node_modules/
 package-lock.json
+trial/managed-agents/.state.json
+trial/managed-agents/app/.agents.json
+trial/managed-agents/出力/

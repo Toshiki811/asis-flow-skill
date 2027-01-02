@@ -10,6 +10,7 @@ check_flow.py は中身（出典・つながり）を見る。ここは見た目
   FAIL  枠の外に出した出典の字が、ノード・ほかの出典と重なる／線が、出典の字を通る
   FAIL  PNG に書き出せない（draw.io で開けない図になっている）
   FAIL  出どころも行き先も違う線どうしが、同じ所を重なって走る・端どうしがつながって見える（別の箱へ進むように読める）
+  FAIL  同じ箱から出る線・同じ箱へ入る線が、いちど離れてから、また重なって走る
   WARN  1本の線が、ほかの線と4回以上交わる
   WARN  画像の大きさが配置から求めた大きさと合わない（照合シートの赤枠がずれる）
 PNG は必ず自分の目で全ページ見る（Read で開く）。機械は重なりと貫通しか見ない。文字のあふれ・線の回り込みの分かりにくさ・
@@ -70,6 +71,33 @@ def runs_together(a, b, c, d):
     return False
 
 
+def split_at(pts, qts):
+    """同じ点から始まる 2 本の線の、分かれたあとの部分 (pts の残り, qts の残り)。始まりが違えば、どちらも全部"""
+    p, q = [tuple(x) for x in pts], [tuple(x) for x in qts]
+    while len(p) > 1 and len(q) > 1 and p[0] == q[0]:
+        for ax in (0, 1):                                            # 同じ直線を、同じ向きに進むあいだは、同じ線
+            o = 1 - ax
+            a, b = p[1][o] - p[0][o], q[1][o] - q[0][o]
+            if p[0][ax] == p[1][ax] and q[0][ax] == q[1][ax] and a * b > 0:
+                near = min(p[1], q[1], key=lambda x: abs(x[o] - p[0][o]))
+                p, q = [near] + p[1 + (near == p[1]):], [near] + q[1 + (near == q[1]):]
+                break
+        else:
+            break
+    return p, q
+
+
+def overlap(pts, qts):
+    """2 本の線が、同じ直線の上を、1px より長く重なって走るか"""
+    for a, b in zip(pts, pts[1:]):
+        for c, d in zip(qts, qts[1:]):
+            for ax in (0, 1):
+                o = 1 - ax
+                if a[ax] == b[ax] and c[ax] == d[ax] and abs(a[ax] - c[ax]) < 1 and min(max(a[o], b[o]), max(c[o], d[o])) - max(min(a[o], b[o]), min(c[o], d[o])) > 1:
+                    return True
+    return False
+
+
 def crosses(a, b, c, d):
     """水平の線分と垂直の線分が、端でないところで交わるか"""
     for (p, q), (r, s) in (((a, b), (c, d)), ((c, d), (a, b))):
@@ -126,6 +154,11 @@ def page_problems(pg):
                 yield "fail", (f"線 {e1['from']}→{e1['to']} と {e2['from']}→{e2['to']} が、同じ所を重なって走る（別の箱へ進むように読める。"
                                f"線の通り道が足りない。箱・分岐を減らす（畳む・まとめる）か、レーンの順（直しの一覧のフローは lane_order、"
                                f"JSON をまるごと書いたフローは lanes の順か renumber.py --lanes）・ノードの順を入れ替える）")
+            if j > i and (e1["from"] == e2["from"]) != (e1["to"] == e2["to"]):   # 分かれる線は、分かれたあと。合流する線は、合流する前
+                back = 1 if e1["from"] == e2["from"] else -1
+                if overlap(*split_at(e1["points"][::back], e2["points"][::back])):
+                    yield "fail", (f"線 {e1['from']}→{e1['to']} と {e2['from']}→{e2['to']} が、いちど離れてから、また重なって走る（どちらへ進むのか読めない。"
+                                   f"箱・分岐を減らす（畳む・まとめる）か、レーンの順・ノードの順を入れ替える）")
         if n_cross >= 4:
             yield "warn", f"線 {e1['from']}→{e1['to']} がほかの線と {n_cross} 回交わる（レーンの順を見直す。直しの一覧のフローは lane_order、JSON をまるごと書いたフローは lanes の順か renumber.py --lanes）"
 

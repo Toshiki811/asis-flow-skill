@@ -65,6 +65,7 @@
   FAIL  XML の破綻・id の重複・両端の無い線／テンプレートに無い色・形／flow.json と図の不一致（ノード・線・レーン）
   FAIL  出典の属性が無いノード／行き先の無いページリンク／フローのページが足りない
   FAIL  図・配置が、いまのデータから作り直したものと違う（作成日を除いて完全一致。手で直した・データを直したあと書き出していない）
+  FAIL  図の Excel 版（out/業務フロー_as-is*.xlsx）が、いまの図から書き出したものと違う（無いのは、納品の門が見る）
 [matrix]
   FAIL  業務マトリクス一覧が無い・読めない／いまのデータから組み立て直した中身と違うセルがある（フローを直したあと書き出し直していない・手で直した）
   FAIL  式のセルに保存した計算の結果が、式を計算し直した値と違う／フロー図の PNG へのリンクの先が無い・PNG があるのにリンクが無い
@@ -95,6 +96,7 @@ import json
 import pathlib
 import re
 import xml.etree.ElementTree as ET
+import zipfile
 
 from common import order_of  # noqa: E402
 from common import (ASSETS, BadJson, MATERIAL_CAP, MAX_LANES, MAX_STEPS, NODE_TYPES, QUOTE_OK, SHIFT_MIN, SHIFT_SHARE, NON_CONTENT_TYPES, SOURCED_TYPES, STEP_TYPES, WORK_TYPES, CardItems, Report,
@@ -1461,8 +1463,6 @@ def template_vocab(styles, extra=()):
                 learn(p[k])
     for s in list(styles["node"].values()) + list(styles["edge"].values()) + [styles["info_style"], styles["text_style"]]:
         learn(s)
-    for it in styles["legend"]:
-        learn(it["style"])
     for k, s in styles["extensions"].items():
         if not k.endswith("_font"):                                  # 字の指定（CSS）は、形のスタイルでない
             learn(s)
@@ -1580,17 +1580,20 @@ def check_regenerated(cx, rp, files, styles):
             rp.fail(f"{p.with_suffix('.layout.json').name}: いまのデータから作り直した配置と違う（書き出し直す）")
     for name in sorted(set(want) - {p.name for p in files}):
         rp.fail(f"{name} が無い（書き出していない）")
+    from build_excel_flow import stale_books
+    for p, why in stale_books(cx.work / "out"):                      # 図の Excel 版は、図から作ったままか
+        rp.fail(f"{p.name}: {why}。python3 scripts/build_excel_flow.py -w <作業フォルダ> で書き出し直すか、out/ から外す")
 
 
 def check_drawio(cx, rp, files, styles):
     flows = {flow_key(f): f for f in load_flows(cx.work, [])}        # 読めないフローは、flow の段階が FAIL にする
     colors, sigs = template_vocab(styles)
     ast = try_load(ASSETS / "activity_styles.json")[0]                # アクティビティ図は、そのテンプレートから抜いたスタイルで確かめる
-    if not isinstance(ast, dict) or "legend_lines" not in ast:
-        ast = dict(styles, start="", end="", legend_style="", process_extra="")
+    if not isinstance(ast, dict) or "start_end_size" not in ast:
+        ast = dict(styles, start="", end="", process_extra="")
         if (cx.work / "activities").exists():
             rp.fail("assets/activity_styles.json が無い・古い（python3 scripts/harvest_template.py で、アクティビティ図のテンプレートから作り直す）")
-    a_colors, a_sigs = template_vocab(ast, [ast.get(k, "") for k in ("start", "end", "legend_style")] + [
+    a_colors, a_sigs = template_vocab(ast, [ast.get(k, "") for k in ("start", "end")] + [
         (p.get("process_style") or "") + ast.get("process_extra", "") for p in ast["palettes"] + [ast["system_palette"]]])
     acts = {}
     for f in sorted((cx.work / "activities").glob("*.activity.json")) if (cx.work / "activities").exists() else []:
@@ -2128,6 +2131,14 @@ def deliverable_texts(path):
                 for k, v in c.attrib.items():
                     if k in ("value", "label", "tooltip", "src", "quote") and v:
                         out.append((f"［{d.get('name')}］{c.get('id', '')}", html.unescape(re.sub(r"<[^>]+>", " ", v))))
+    elif path.suffix == ".xlsx" and path.name.startswith(FLOW_FIG):   # 図の Excel 版: セルは空で、文字は図形の中
+        with zipfile.ZipFile(path) as z:
+            for n in z.namelist():
+                if n.startswith("xl/drawings/drawing"):
+                    for e in ET.fromstring(z.read(n)).iter():
+                        for v in (e.text if e.tag.endswith("}t") else None, e.get("descr")):
+                            if v:
+                                out.append((f"{n.rsplit('/', 1)[1]} の図形", v))
     elif path.suffix == ".xlsx":
         from openpyxl import load_workbook
         for ws in load_workbook(path):

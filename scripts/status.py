@@ -16,7 +16,7 @@ import re
 import subprocess
 import sys
 
-from common import ACT_FIG, DELIVERABLES, MATRIX_BOOK, NUMBERS_FILE, REPORTS, all_pages, card_json, is_code_page, load, split_figs, try_load
+from common import ACT_FIG, DELIVERABLES, FLOW_FIG, MATRIX_BOOK, NUMBERS_FILE, REPORTS, all_pages, card_json, is_code_page, load, split_figs, try_load
 from validate import files_of, validate_file
 
 S = pathlib.Path(__file__).resolve().parent
@@ -238,17 +238,22 @@ class Status:
         self.src_new = newest(source_files(work, self.acts))
         self.stale = stale = bool(drawio) and min(p.stat().st_mtime for p in drawio) < self.src_new   # 図より、もとのデータのほうが新しい
         need_act = bool(self.acts) and not (out / ACT_FIG).exists()
+        old_excel = any(newest([p.with_suffix(".xlsx")]) < p.stat().st_mtime for p in drawio if p.name.startswith(FLOW_FIG))   # 納品する Excel の図が無い・図より古い
         book = out / MATRIX_BOOK
         old_book = book.exists() and newest([book]) < max(self.src_new, newest([work / "times.json", work / "answers.json"]))   # 業務マトリクス一覧より、もとのデータ・人が入れた値のほうが新しい
-        self.row(7, "書き出し", "未" if not drawio else "作り直し" if stale or old_book or not book.exists() else "済み",
+        self.row(7, "書き出し", "未" if not drawio else "作り直し" if stale or old_excel or old_book or not book.exists() else "済み",
                  "drawio なし" if not drawio else f"drawio {len(drawio)} ファイル" + ("（flow.json のほうが新しい）" if stale else "")
+                 + ("・図の Excel 版が無い・図より古い" if old_excel else "")
                  + f"・PNG {len(list((out / 'png').glob('*.png'))) if (out / 'png').exists() else 0} 枚"
                  + ("・業務マトリクス一覧なし" if not book.exists() else "・業務マトリクス一覧" + ("（flow.json のほうが新しい）" if old_book else "")))
         if self.ready and (not drawio or stale or need_act):
             self.todo.append(f"python3 scripts/quotes.py fill -w {W} && python3 scripts/renumber.py -w {W} && python3 scripts/build_drawio.py -w {W}{' --split' if split_figs(out) else ''} "
+                             + f"&& python3 scripts/build_excel_flow.py -w {W} "
                              + (f"&& python3 scripts/build_activity.py -w {W} " if self.acts else "")
                              + f"&& python3 scripts/check_layout.py -w {W} && python3 scripts/build_matrix.py -w {W} && python3 scripts/check_flow.py -w {W}"
-                             + "    # 連鎖の順は納品の門と同じ（図 → PNG → 業務マトリクス一覧。PNG へのリンクが初回から付く）")
+                             + "    # 連鎖の順は納品の門と同じ（図 → 図の Excel 版 → PNG → 業務マトリクス一覧。PNG へのリンクが初回から付く）")
+        elif self.ready and old_excel:
+            self.todo.append(f"python3 scripts/build_excel_flow.py -w {W}    # 図の Excel 版（納品する業務フロー）を書き出す")
         elif self.ready and (old_book or not book.exists()):
             self.todo.append(f"python3 scripts/build_matrix.py -w {W} && python3 scripts/check_flow.py -w {W} --stage matrix    # 業務マトリクス一覧を書き出す")
 

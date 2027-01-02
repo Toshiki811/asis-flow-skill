@@ -10,7 +10,8 @@ XML は手で書かない。フローを直すときは flow.json（直しの一
   2ページ目以降: 業務分類ごとに1ページ。レーン＝列、時系列＝上から下。下位フローは別ページにし、親のノードからリンクする
   ノード: 枠の外（右下）に、出典「業務マニュアル p.3」（資料の題名とページ）を小さい字で出し（切らない）、属性に出典・引用・確認事項番号を持つ（マウスを乗せると出る）。
           ページ番号は資料に刷られた番号（Excel はシート名とセル）。ファイルの何枚目かは出さない
-  推定で置いた箇所は赤い破線。確認事項の番号（Q-012）をノードの右肩に付ける
+  線はどれも同じ色の実線で、交わる所は半円でまたぐ。分かれた道は、レーンの中で横の列に出す。凡例は置かない
+  推定で置いた箱は赤い枠で、下に「推定（原典に記載なし）」と書く。確認事項の番号（Q-012）を、箱の右肩と線のラベルに付ける
 スタイルと寸法は assets/template_styles.json（harvest_template.py がテンプレートから抜いたもの）だけを使う。
 配置を out/<名前>.layout.json にも書く（check_layout.py と make_compare.py が使う）。
 """
@@ -26,23 +27,21 @@ import sys
 import unicodedata
 import xml.etree.ElementTree as ET
 
-from common import (ASSETS, HIERARCHY_LABEL, OUTPUT_FONT, STEP_TYPES, collect_questions, docs_by_id, labels, load, load_flows, manifest,
+from common import (ASSETS, HIERARCHY_LABEL, OUTPUT_FONT, STEP_TYPES, collect_questions, labels, load, load_flows, manifest,
                     question_ids, save, src_label, tree_nodes, work_dir)
+from flow_layout import Router, Squeeze, Widen, assign_cols, assign_rows, assign_spread, flow_order, joints, jump_order, simplify  # noqa: F401（配置の部品。build_activity.py・自己点検も、ここから使う）
 from validate import blocking
 from common import REL_LABEL as REL, ROLE_LABEL as ROLE, SEV_LABEL as SEV
 
-GAP = 46                  # 行と行の間（線が横に走る帯）
-EXIT = {"bottom": (0.5, 1), "left": (0, 0.5), "right": (1, 0.5)}     # 線が出る辺 → draw.io の exitX・exitY
-SLOT_Y = (0.5, 0.72, 0.28, 0.9, 0.1)                                 # 同じ辺から何本も出すとき、出口を上下にずらす（辺の高さに対する比）
-SLOT_DX = 6                                                          # 同じく、ノードの横へ出る長さを1本ごとに伸ばす（縦の線が重ならないように）
+TRACK, TRACKS = 9, 6                                                 # 線の通り道の間隔・行の間に用意する横の通り道の数（使わない分は、あとで詰める）
+GAP = 8 + TRACK * (TRACKS - 1) + 20                                  # 行と行の間（通り道と、矢じりの分）
+KEEP_X, KEEP_Y = 28, 28                                              # 余白を詰めるときに残す、何も無い帯の幅
+EXIT = {"bottom": (0.5, 1), "left": (0, 0.5), "right": (1, 0.5)}     # 線が出る辺 → draw.io の exitX・exitY（いつも、辺の真ん中＝ひし形の頂点）
+ENTRY = {"top": (0.5, 0), "left": (0, 0.5), "right": (1, 0.5)}       # 線が入る辺 → entryX・entryY
 LABEL_FONT = 10                                                      # 線のラベルの字の大きさ（テンプレートの flow_label の fontSize）
-LABEL_ALIGN = {"left": "align=right;", "right": "align=left;", "bottom": ""}   # 左右から出る線のラベルは、ノードの外へ向けて伸ばす（ノードの文字を隠さない）
-ENTRY = {"top": (0.5, 0), "left": (0, 0.5), "right": (1, 0.5)}      # 線が入る辺 → entryX・entryY
-TRACK_NEAR, TRACK_PAD = 5, 12                                        # 同じ通り道とみなす近さ／端どうしがこれより近いと、1本につながって見える
-TOP_DX = 24                                                          # 上から入る線が、真上のノードから出る別の線と重なるとき、入る所を横にずらす幅
-SIDE_MAX = 3                                                         # 列を分けた図: 条件に当たったときだけ行う処理が、箱いくつまでなら右の列に出すか
-COL_GAP, COL_PITCH = 56, 9                                           # 列を分けた図: 行と行の間／そこを横に走る線どうしの間
-COL_PAD = 25                                                         # 列を分けた図: 帳票の無い列の、箱の右の余白（横へ出る線の分）
+JOINT = (11, 10)                                                     # 合流の矢印の長さ・幅（線の終わりの矢じりと同じ大きさ）
+NOSE = 20                                                            # 箱の辺と、いちばん近い縦の通り道の間（矢じりが入る幅）
+FILE_GAP, FILE_BUS, FILE_STEP = 26, 9, 5                             # 箱と帳票の間／帳票の線を束ねる縦の線を、帳票の何 px 手前に通すか／帳票と帳票の間
 CAP_FONT, CAP_LINE = 9, 11                                           # 出典（枠の外）の字の大きさ・行の送り
 CAP_MAX = 200                                                        # 出典の1行の幅の上限（px）。超える行は折る（切らない）
 CAP_DX, CAP_DY, CAP_PAD = 8, 2, 12                                   # 出典の置き場所: 形の中心から右へ・形の下端から下へ／列の右に残す余白
@@ -265,6 +264,10 @@ class Page:
         self.ids.add(cand)
         return cand
 
+    def layout(self):
+        """配置の点検（check_layout.page_problems）が見る形"""
+        return {"nodes": self.nodes, "edges": self.edges, "captions": self.captions}
+
     def grow(self, x, y, w=0, h=0):
         self.b = [min(self.b[0], x), min(self.b[1], y), max(self.b[2], x + w), max(self.b[3], y + h)]
 
@@ -280,6 +283,25 @@ class Page:
         if parent == "1":
             self.grow(x, y, w, h)
         return cid
+
+    def joint(self, eid, pts, at, d, style, color):
+        """合流の矢印: 線 eid（折れ点 pts）が、ほかの線に合流する点 at に置く三角。d は進む向き。線の子にするので、箱を動かすと線と一緒に動く"""
+        total = sum(abs(b[0] - a[0]) + abs(b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+        gone = 0
+        for a, b in zip(pts, pts[1:]):
+            n = abs(b[0] - a[0]) + abs(b[1] - a[1])
+            if min(a[0], b[0]) - 0.01 <= at[0] <= max(a[0], b[0]) + 0.01 and min(a[1], b[1]) - 0.01 <= at[1] <= max(a[1], b[1]) + 0.01:
+                gone += abs(at[0] - a[0]) + abs(at[1] - a[1])
+                break
+            gone += n
+        L, W = JOINT
+        w, h = (L, W) if d[0] else (W, L)
+        ox, oy = (-L - 1 if d[0] > 0 else 1, -W / 2) if d[0] else (-W / 2, -L - 1 if d[1] > 0 else 1)   # 三角の先が、合流する線のふちに触れる
+        way = "east" if d[0] > 0 else "west" if d[0] else "south" if d[1] > 0 else "north"
+        c = ET.SubElement(self.root, "mxCell", {"id": self.uid(f"join-{eid}"), "value": "", "style": f"{style}direction={way};fillColor={color};",
+                                                "vertex": "1", "connectable": "0", "parent": eid})
+        g = ET.SubElement(c, "mxGeometry", {"x": f"{2 * gone / total - 1:.5f}", "width": f"{w:g}", "height": f"{h:g}", "relative": "1", "as": "geometry"})
+        ET.SubElement(g, "mxPoint", {"x": f"{ox:g}", "y": f"{oy:g}", "as": "offset"})
 
     def edge(self, cid, value, style, source, target, points=None, label=None, parent="1"):
         cid = self.uid(cid)
@@ -303,57 +325,13 @@ def add_style(base, extra):
     return base if not extra else (base if base.endswith(";") else base + ";") + extra
 
 
-def legend(page, S, x, y, sample_proc):
-    """テンプレートの凡例をそのまま置き、テンプレートに無い表現（推定・確認事項・別ページ・出典）の説明を足す。戻り値は下端の y"""
-    items = S["legend"]
-    root = next((i for i in items if i["parent"] == "1"), None)
-    if root is None:
-        return y
-    extra_h = 233
-    text_style = next((i["style"] for i in items if i["style"].startswith("text")), S["text_style"])
-    for it in items:
-        g = dict(it["geometry"])
-        if it is root:
-            g["x"], g["y"] = f"{x:g}", f"{y:g}"
-            g["height"] = f"{float(g['height']) + extra_h:g}"
-        a = {"id": it["id"], "style": it["style"], "parent": it["parent"]}
-        if it["value"]:
-            a["value"] = it["value"]
-        if it["vertex"]:
-            a["vertex"] = "1"
-        if it["edge"]:
-            a["edge"] = "1"
-            a["source"], a["target"] = it["source"], it["target"]
-        page.ids.add(it["id"])
-        c = ET.SubElement(page.root, "mxCell", a)
-        g["as"] = "geometry"
-        ET.SubElement(c, "mxGeometry", g)
-    h0 = float(root["geometry"]["height"])
-    w0 = float(root["geometry"]["width"])
-    page.grow(x, y, w0, h0 + extra_h)
-    rid, yy = root["id"], h0 - 20
-    ext = S["extensions"]
-    rows = [
-        (add_style(sample_proc, ext["inferred"]), "推定", 90, 36, "推定で置いた箇所（原典に記載なし。確認事項を参照）"),
-        (ext["badge"], "Q-001", 46, 18, "確認事項の番号（確認事項一覧と対応）"),
-        (add_style(sample_proc, ext["subprocess"]), "別フローへ", 90, 36, "下位フロー・続く業務（別ページ。クリックで移動）"),
-        (None, "", 0, 0, "ノードの右下（枠の外）の灰色の字「業務マニュアル p.3」＝出典。根拠にした資料の題名と、資料に刷られたページ番号（Excel はシート名とセル）。資料のファイルは下の一覧"),
-        (None, "", 0, 0, "箱の中の青い字「［◯◯システム］」＝その作業で使うシステム（業務マトリクス一覧の「システム一覧」と対応）。"
-                         "「▶ A-02-1」＝そのプログラムの中身を描いたアクティビティ図の番号"),
-    ]
-    for style, val, w, h, text in rows:
-        if style:
-            page.vertex(f"legend-x-{len(page.ids)}", val, add_style(style, "fontSize=10;"), 30, yy + (40 - h) / 2, w, h, parent=rid)
-            page.vertex(f"legend-x-{len(page.ids)}", text, text_style, 140, yy + 5, w0 - 170, 30, parent=rid)
-        else:
-            page.vertex(f"legend-x-{len(page.ids)}", text, text_style, 30, yy + 5, w0 - 60, 30, parent=rid)
-        yy += 48
-    return y + h0 + extra_h
+INFERRED_NOTE = "推定（原典に記載なし）"                                # 推定で置いた箱の下に、出典の代わりに書く
+NOTE_GAP, NOTE_W = 60, 360                                           # 最後のレーンから確認事項の欄までの間・欄の幅
 
 
 def info_box(page, S, x, y, w, lines):
     body = "<br>".join(lines)
-    h = 16 + sum(max(1, n_lines(html.unescape(ln.replace("<b>", "").replace("</b>", "")), w - 14, 10)) for ln in lines) * 14
+    h = 16 + sum(max(1, n_lines(html.unescape(ln.replace("<b>", "").replace("</b>", "")), w - 14, 10)) for ln in lines) * 12.5
     page.vertex("info", body, S["info_style"], x, y, w, h)
     return y + h
 
@@ -377,184 +355,13 @@ def lane_palettes(lanes, S):
     return pal
 
 
-def back_edges(roots, adj):
-    """戻りの線（たどっている途中のノードへ戻る線）の番号。roots の順に、深さ優先でたどって見つける"""
-    color, back = {}, set()
-    for r in roots:
-        if color.get(r):
-            continue
-        color[r] = 1
-        stack = [(r, iter(adj[r]))]
-        while stack:
-            u, it = stack[-1]
-            for v, k in it:
-                if color.get(v) == 1:
-                    back.add(k)
-                elif not color.get(v):
-                    color[v] = 1
-                    stack.append((v, iter(adj[v])))
-                    break
-            else:
-                color[u] = 2
-                stack.pop()
-    return back
-
-
-def flow_order(main, edges, after=None):
-    """戻りの線を除いた向きに、ノードを並べる（前のノードがすべて並んだものから、flow.json に書かれた順）。
-    戻り値は、(並び, 戻りの線の番号, ノード → 前のノード)。after は、線が無くても先に並べる相手（ノード → [相手]）"""
-    mids = [n["id"] for n in main]
-    idx = {i: k for k, i in enumerate(mids)}
-    adj = {i: [] for i in mids}
-    for k, e in enumerate(edges):
-        adj[e["from"]].append((e["to"], k))
-    back = back_edges([n["id"] for n in main if n["type"] == "start"] + mids, adj)
-    indeg, preds, more = {i: 0 for i in mids}, {i: [] for i in mids}, {i: [] for i in mids}
-    for k, e in enumerate(edges):
-        if k not in back:
-            indeg[e["to"]] += 1
-            preds[e["to"]].append(e["from"])
-    for v, ps in (after or {}).items():
-        for p in ps:
-            indeg[v] += 1
-            preds[v].append(p)
-            more[p].append(v)
-    ready, order = [i for i in mids if indeg[i] == 0], []
-    while ready:
-        ready.sort(key=idx.get)
-        u = ready.pop(0)
-        order.append(u)
-        for v in [v for v, k in adj[u] if k not in back] + more[u]:
-            indeg[v] -= 1
-            if indeg[v] == 0:
-                ready.append(v)
-    order += [i for i in mids if i not in order]
-    return order, back, preds
-
-
-def assign_rows(main, edges):
-    """行（時系列）を決める: 戻りの線を除いた向きで、前のノードより下。同じレーンの同じ行には置かない。{ノード: 行}"""
-    lane = {n["id"]: n["lane"] for n in main}
-    order, _back, preds = flow_order(main, edges)
-    row, taken = {}, set()
-    for u in order:
-        r = max([row[p] + 1 for p in preds[u] if p in row] or [0])
-        while (lane[u], r) in taken:
-            r += 1
-        row[u] = r
-        taken.add((lane[u], r))
-    return row
-
-
-def assign_cols(main, edges, cap):
-    """分岐の先を横に並べる配置: レーンの中の列と、行を決める。戻り値は、({ノード: 列}, {ノード: 行})。
-      ・長い方の道（ふつうの終了に着く道）は、同じ列をまっすぐ下。ほかの出口の先は、右の列へ順に
-      ・条件に当たったときだけ行う短い処理（箱 SIDE_MAX 個まで）は右の列に出し、当たらない側を、まっすぐ下に
-      ・右の列に出した先は、その先の全部（合流の手前まで）が入る列を取る。先に入った枝とぶつかれば、もう1つ右の列
-      ・繰り返しは、中身も、抜けた先も、同じ列（抜けた先は、中身の全部より下）
-      ・合流するノードは、入ってくる道のうち、いちばん左の列
-    列は、1レーンに cap 個まで（超える分は、いちばん右の列に縦に並ぶ）"""
-    first, back, _preds = flow_order(main, edges)
-    mids = [n["id"] for n in main]
-    lane = {n["id"]: n["lane"] for n in main}
-    kind = {n["id"]: n["type"] for n in main}
-    succ, pred = {i: [] for i in mids}, {i: [] for i in mids}
-    for k, e in enumerate(edges):
-        if k not in back and e["to"] not in succ[e["from"]]:
-            succ[e["from"]].append(e["to"])
-            pred[e["to"]].append(e["from"])
-    goal = {i for i in mids if kind[i] == "end" and i == "end"} or {i for i in mids if kind[i] == "end"}
-    height, good, below = {}, {}, {}
-    for u in reversed(first):
-        height[u] = 1 + max([height.get(v, 0) for v in succ[u]] or [0])
-        good[u] = u in goal or any(good.get(v) for v in succ[u])
-        below[u] = {u}.union(*[below.get(v, {v}) for v in succ[u]])  # そこからたどれるノード
-    loops = {}                                                       # 繰り返しの頭 → 中身のノード
-    for k in sorted(back):
-        tail, head = edges[k]["from"], edges[k]["to"]
-        body, todo = loops.setdefault(head, set()), [tail]
-        while todo:
-            x = todo.pop()
-            if x != head and x not in body:
-                body.add(x)
-                todo += pred[x]
-    after = {}
-    for head, body in loops.items():                                 # 繰り返しを抜けた先（頭から抜けた先と、中から抜けて、ふつうの終了へ続く先）は、中身の全部より下。
-        for x in [head] + sorted(body, key=mids.index):              # 中から抜けて、そのまま終わる枝（途中で終わる）は、抜ける判断の横に置ける
-            for v in succ[x]:
-                if v != head and v not in body and not (kind[v] == "end" and len(pred[v]) == 1) and not below[v] & body and (x == head or good[v]):
-                    after[v] = [b for b in mids if b in body or b in after.get(v, [])]
-    order, _back, preds = flow_order(main, edges, after)
-
-    def main_way(vs):
-        """同じ列をまっすぐ下へ進む先"""
-        if len(vs) == 2:
-            for f, v in (vs, vs[::-1]):                              # f へ飛ばす線と、f に合流する短い処理 v
-                if f in below[v] and len([x for x in below[v] - below[f] if kind[x] != "end"]) <= SIDE_MAX:
-                    return f
-        return max(vs, key=lambda v: (good[v], height[v], -vs.index(v)))
-
-    def depth(h, arm):
-        """枝（h から先の、合流の手前まで）の、いちばん長い道のノードの数"""
-        d = {}
-        for x in reversed(order):
-            if x in arm:
-                d[x] = 1 + max([d.get(v, 0) for v in succ[x] if v in arm] or [0])
-        return d.get(h, 1)
-
-    col, row, want, taken, held, arms = {}, {}, {}, set(), {}, {}
-    for u in order:
-        c, base, arm, right = min(want.get(u) or [(0, {}, None, False)], key=lambda p: p[0])
-        c, r = min(c, cap - 1), max([row[p] + 1 for p in preds[u] if p in row] or [0])
-        busy = lambda c, r: ((lane[u], c), r) in taken or u not in arms.get(held.get(((lane[u], c), r)), {u})
-        if arm is not None:                                          # 分かれた先の先頭: その先の全部（合流の手前まで）が入る所を取る
-            arms[u], n = arm, depth(u, arm if right else {x for x in arm if lane[x] == lane[u]})
-            while right and c < cap - 1 and any(busy(c, r + i) for i in range(n)):   # 右の列に出した先: ぶつかれば、もう1つ右の列
-                c += 1
-            while not right and any(busy(c, r + i) for i in range(n)) and r < len(mids) * 2:   # ほかのレーンへ出た先: ぶつかれば、下へ
-                r += 1
-            if not any(busy(c, r + i) for i in range(n)):
-                held.update({((lane[u], c), r + i): u for i in range(n)})
-        elif kind[u] == "end" and len(pred[u]) == 1:                 # 抜ける所ごとの終了の丸: 真下が埋まっていれば、右の列
-            while c < cap - 1 and busy(c, r):
-                c += 1
-        while busy(c, r):
-            r += 1
-        col[u], row[u] = c, r
-        taken.add(((lane[u], c), r))
-        here, vs = dict(base, **{lane[u]: c}), succ[u]
-        if not vs:
-            continue
-        keep = set(vs) if u in loops else {main_way(vs)}
-        used = {lane[v]: 0 for v in vs if v in keep}                 # レーン → そのレーンで、右へいくつ出したか
-        straight = set().union(*[below[m] for m in keep])
-        for v in vs:
-            off, arm, ctx = 0, None, here
-            if v in keep or any(v in below[w] for w in vs if w != v):    # まっすぐ進む先・合流する先は、列を変えない
-                if v in keep and lane[v] != lane[u] and len(vs) > 1:     # まっすぐ進む先が、ほかのレーン: そのレーンに、その先の分の場所を取る
-                    arm = below[v] - set().union(*[below[w] for w in vs if w != v])
-            elif lane[v] not in used:                                # そのレーンへ進む、はじめの枝: 列は変えない（u と同じレーンなら、そのまま下へ続く）
-                used[lane[v]] = 0
-                arm = below[v] - straight if lane[v] != lane[u] else None
-            else:
-                used[lane[v]] += 1
-                off, arm = used[lane[v]], below[v] - straight
-            home = [x for x in order if x in below[v] - straight and lane[x] == lane[u]] if lane[v] != lane[u] and v not in keep else []
-            if home:                                                 # ほかのレーンへ出て、もとのレーンへ戻ってくる枝: 戻った所から先は、右の列
-                used[lane[u]] = used.get(lane[u], 0) + 1
-                ctx = dict(here, **{lane[u]: c + used[lane[u]]})
-                want.setdefault(home[0], []).append((c + used[lane[u]], ctx, (below[v] - straight) & below[home[0]], True))
-            want.setdefault(v, []).append((here.get(lane[v], 0) + off, ctx, arm, off > 0))
-    return col, row
-
-
 def node_box(n, S):
     """ノードの大きさと、中に書く文字、枠の外に出す出典。(幅, 高さ, 文字の HTML, 出典の行)"""
     t = n["type"]
     if t in ("start", "end"):
         w, h = S["size"]["start_end"]
         return w, h, esc(n.get("label") or ("開始" if t == "start" else "終了")), []
-    cite = src_lines(n.get("sources"))                               # 出典は、枠の中に入れない（長い出典で、形が縦に伸びる・字が切れる）
+    cite = src_lines(n.get("sources")) + ([INFERRED_NOTE] if n.get("inferred") else [])   # 出典は、枠の中に入れない（長い出典で、形が縦に伸びる・字が切れる）
     if t == "decision":
         DW, DH = S["size"]["decision"]
         size = re.search(r"fontSize=([0-9.]+)", S["node"]["decision"])
@@ -587,7 +394,7 @@ def node_box(n, S):
         parts.append(tag(f"［{name}］", S))
         lines += n_lines(f"［{name}］", inner, 10)
     if n.get("activity"):                                            # プログラムの起動点の箱: 中身は、この番号のアクティビティ図
-        parts.append(tag(f"▶ {n['activity']}", S))
+        parts.append(tag(f"▶ アクティビティ図 {n['activity']}", S))
         lines += 1
     return PW, max(PH, 14 + 14 * lines), "<br>".join(parts), cite
 
@@ -631,45 +438,23 @@ def node_attrs(n, lane_name, qs, m, link):
     return attrs
 
 
-def flow_info_lines(fl, ctx, title):
-    """フローのページの右に置く情報欄: 根拠・開始と終了・もとの資料・確認事項"""
-    used_docs = []
-    for n in fl["nodes"]:
-        for s in n.get("sources") or []:
-            if s.get("doc_id") not in used_docs:
-                used_docs.append(s.get("doc_id"))
-    dmap = docs_by_id(ctx["manifest"])
+def question_lines(fl, ctx, most=20):
+    """レーンの右の黄色い欄: その図の確認事項だけを書く（無ければ、空＝欄を置かない）"""
     myq = [q for q in ctx["questions"] if q.get("flow") == fl["flow_id"]]
-    lines = [f"<b>{esc(fl['flow_id'])}　{esc(title)}</b>"]
-    if fl.get("parent"):
-        lines.append(f"上位: {esc(fl['parent'])}")
-    lines.append("業務分類の根拠: " + ("目次に準拠" if fl.get("basis") == "toc" else "LLM が分類（確認事項を参照）"))
-    if fl.get("start_condition"):
-        lines.append(f"開始: {esc(fl['start_condition'])}")
-    if fl.get("end_condition"):
-        lines.append(f"終了: {esc(fl['end_condition'])}")
-    lines.append("<b>もとの資料</b>")
-    cat = next((c for c in ctx["taxonomy"].get("categories") or [] if c.get("id") == fl["flow_id"]), None)
-    tied = {d: (role, det) for d, role, det in tied_docs(cat, ctx["hierarchy"])}
-    for d in used_docs + [x for x in tied if x not in used_docs]:
-        role, det = tied.get(d, (None, False))
-        tag = "・".join(x for x in (ROLE.get(role, ""), "この業務の詳細" if det else "", "" if d in used_docs else "出典には使っていない") if x)
-        lines.append(f"{esc(labels().title(d))}{f'（{tag}）' if tag else ''}" + ("" if d in dmap else "（不明な資料）"))   # ファイルの場所は、資料一覧・出典対応表に
-    lines.append(f"<b>確認事項 {len(myq)} 件</b>" + ("（確認事項一覧を参照）" if myq else ""))
-    lines += [f"{q['id']}［{SEV.get(q['severity'], q['severity'])}］{esc(q['question'][:60])}" for q in myq[:12]]
-    if len(myq) > 12:
-        lines.append(f"… ほか {len(myq) - 12} 件")
-    lines.append(f"作成: {ctx['today']}（asis-flow-skill）")
-    return lines
+    if not myq:
+        return []
+    return [f"<b>確認事項 {len(myq)} 件</b>"] + [f"{q['id']}［{SEV.get(q['severity'], q['severity'])}］{esc(q['question'] if len(q['question']) <= 120 else q['question'][:119] + '…')}" for q in myq[:most]] \
+        + ([f"… ほか {len(myq) - most} 件（確認事項一覧を参照）"] if len(myq) > most else [])
 
 
 class FlowDrawing:
-    """フロー1本を1ページに描く。行を決め、大きさを測って置き場所を決めてから、レーン・ノード・帳票・線・確認事項の番号・凡例の順に置く"""
+    """フロー1本を1ページに描く。列と行を決め、大きさを測って置き場所を決め、線を通し、余白を詰めてから、レーン・ノード・帳票・線・確認事項の番号・凡例の順に置く。
+    spread=False は、レーンに1列（縦一列）の配置。横に並べると線・箱が重なるときの控え"""
 
-    def __init__(self, fl, ctx):
+    def __init__(self, fl, ctx, spread=True):
         from review import figure_mark
         mark = figure_mark(fl)                                       # 描く前の図のデータ（flow.json・activity.json の中身）の印
-        self.fl, self.ctx = fl, ctx
+        self.fl, self.ctx, self.spread = fl, ctx, spread
         self.S = S = ctx["styles"]
         self.L, self.ext = S["lane"], S["extensions"]
         self.q_node, self.q_edge = question_ids(ctx["questions"], fl["flow_id"])
@@ -690,38 +475,46 @@ class FlowDrawing:
         for e in fl.get("edges", []):
             if e not in self.E and not {e["from"], e["to"]} & files:
                 print(f"  {fl['flow_id']}: 線 {e['from']}→{e['to']} の端が図に無いので、描けない")
-        self.col, row = self.split_cols()                            # ノード → レーンの中の列（業務フローは、列を分けない＝どのノードも 0）
-        self.gap, self.pitch = (COL_GAP, COL_PITCH) if self.col else (GAP, 6)   # 行と行の間・そこを横に走る線どうしの間（列を分けた図は、横の線が増えるので広げる）
+        self.col, row = self.split_cols()                            # ノード → レーンの中の列
         self.row = row or assign_rows(self.main, self.E)
         self.ncol = [1 + max([self.col.get(n["id"], 0) for n in self.main if self.li[n["lane"]] == i] or [0]) for i in range(len(self.lanes))]
         self.v0 = [sum(self.ncol[:i]) for i in range(len(self.lanes))]   # レーン → そのいちばん左の列（図の左からの通し番号）
-        self.gap_use, self.chan_use = {}, {}                         # 行の間・レーン左の通り道を、線が何本使ったか（重ならないようにずらす）
-        self.tracks = []                                             # 引いた線の線分: (向き "v"・"h", その x か y, 走る範囲の端, 端, 線)
 
     def build(self):
-        self.measure()
-        self.place()
+        self.layout()
         self.draw_lanes()
         self.draw_nodes()
         self.draw_files()
         self.draw_edges()
         self.draw_badges()
-        px = self.lx(len(self.vw)) + self.S["legend_gap"]            # 凡例とフローの情報は、レーンの右
-        ly = legend(self.page, self.S, px, self.L["header_y"], self.S["palettes"][0]["process_style"])
-        info_box(self.page, self.S, px, ly + 20, 450, flow_info_lines(self.fl, self.ctx, self.title))
+        self.draw_notes()
         anchors(self.page, self.ext)
         return self.page
 
+    def layout(self):
+        """置き場所と線の道を決める（まだ描かない）"""
+        self.measure()
+        self.place()
+        self.route()
+        self.widen()
+        self.squeeze()
+
+    def draw_notes(self):
+        """レーンの右の欄: 確認事項だけ（無ければ、欄も無い）。凡例は置かない（推定・別ページ・アクティビティ図の番号は、箱のそばに言葉で書く）"""
+        lines = question_lines(self.fl, self.ctx)
+        if lines:
+            info_box(self.page, self.S, self.lx(len(self.vw)) + NOTE_GAP, self.L["header_y"], NOTE_W, lines)
+
     def split_cols(self):
-        """分岐の先を横に並べるときの、({ノード: レーンの中の列}, {ノード: 行})。業務フローは、列を分けない"""
-        return {}, None
+        """({ノード: レーンの中の列}, {ノード: 行})。分かれた道を、横の列に出す"""
+        return assign_spread(self.main, self.E, [l["id"] for l in self.lanes]) if self.spread and self.main else ({}, None)
 
     def vcol(self, nid):
-        """ノードの列（図の左からの通し番号。列を分けない図では、レーンの番号と同じ）"""
+        """ノードの列（図の左からの通し番号）"""
         return self.v0[self.li[self.nodes[nid]["lane"]]] + self.col.get(nid, 0)
 
     def lx(self, v):
-        """列 v の左端の x（列を分けない図では、レーンの左端）"""
+        """列 v の左端の x"""
         return self.L["x0"] + sum(self.vw[:v])
 
     def lane_x(self, i):
@@ -741,7 +534,7 @@ class FlowDrawing:
             self.geo[n["id"]] = [0, 0, w, h]
             if cite:
                 self.cap[n["id"]] = cite
-        self.files_of = {}                                           # プロセス → そこで使う帳票
+        self.files_of = {}                                           # プロセス → そこで使う帳票（読むものを上、書くものを下に）
         for f in self.fl["nodes"]:
             if f["type"] != "file":
                 continue
@@ -749,6 +542,8 @@ class FlowDrawing:
                 self.files_of.setdefault(f["attach_to"], []).append(f)
             else:
                 print(f"  {self.fl['flow_id']}: ファイル {f['id']} の attach_to が無い・不正なので図に置けない")
+        for fs in self.files_of.values():
+            fs.sort(key=lambda f: f.get("direction") == "out")
         self.fgeo = {f["id"]: [0, 0, FW, max(FH, 16 + 11 * (1 + n_lines(f["label"], FW - 6, 9)))]
                      for fs in self.files_of.values() for f in fs}
 
@@ -757,54 +552,165 @@ class FlowDrawing:
         qs = self.q_edge.get((e["from"], e["to"]), [])
         return (e.get("label") or "") + (f"〔{', '.join(qs)}〕" if qs else "")
 
+    def straight_down(self):
+        """ノード → 真下へ出す線の番号（同じ列で、いちばん近い先）。出典を置く所を、そのラベルの右に空けるのに使う"""
+        out = {}
+        for k, e in enumerate(self.E):
+            u, v = e["from"], e["to"]
+            if self.vcol(u) == self.vcol(v) and self.row[v] > self.row[u] and (u not in out or self.row[v] < self.row[self.E[out[u]]["to"]]):
+                out[u] = k
+        return out
+
     def place(self):
-        """行の高さと y を決め、ノードをレーンの中に置く。出典は、形のすぐ下・真ん中の線の右（枠の外）。その分、行を高く、列を広くする"""
+        """行の高さと y を決め、ノードと帳票をレーンの中に置く。出典は、形のすぐ下・真ん中の線の右（枠の外）。その分、行を高く、列を広くする"""
         L, row, geo = self.L, self.row, self.geo
-        self.vw = [L["width"]] * sum(self.ncol)                      # 列の幅。列を分けたレーンでは、帳票の無い列を詰める
-        with_file = {self.vcol(n["id"]) for n in self.main if self.files_of.get(n["id"])}
-        for i, k in enumerate(self.ncol):
-            for v in range(self.v0[i], self.v0[i] + k) if k > 1 else []:
-                if v not in with_file:
-                    self.vw[v] = min(L["width"], L["node_dx"] + self.S["size"]["process"][0] + COL_PAD)
-        self.side, self.slot = self.exit_sides()                     # 線の出る辺（出典の左端と、列の幅を決めるのに要る）
-        out_right = collections.Counter(self.E[k]["from"] for k, sd in self.side.items() if sd == "right")
-        down = {self.E[k]["from"]: self.edge_text(self.E[k]) for k, sd in self.side.items() if sd == "bottom"}
+        PW = self.S["size"]["process"][0]
+        self.cx = L["node_dx"] + PW / 2                              # 列の中の、ノードの真ん中（どの形も、ここに中心をそろえる）
+        self.file_x = L["node_dx"] + PW + FILE_GAP
+        FW = self.S["size"]["file"][0]
+        self.vw = [L["width"] if self.ncol[i] == 1 else self.cx + PW / 2 + NOSE + TRACK * 3 for i in range(len(self.lanes)) for _ in range(self.ncol[i])]
+        self.down = self.straight_down()
         self.row_h = [0] * (max(row.values()) + 1 if row else 1)
-        block = {}                                                   # ノード → (形と帳票の高さ, 出典の分, 出典を帳票の下に置くか, 出典の左端・幅・高さ)
+        block = {}                                                   # ノード → (形の真ん中から上の高さ, 全体の高さ, 出典の左端・幅・高さ, 出典の上端（形の真ん中から）)
         for n in self.main:
             nid, (w, h) = n["id"], geo[n["id"]][2:]
             fs = self.files_of.get(nid) or []
-            stack_h = sum(self.fgeo[f["id"]][3] + 5 for f in fs) - 5 if fs else 0
-            body, hang, under, cap = h, 0, False, None
+            up = down = h / 2                                        # 形の真ん中から、上・下へ占める高さ（帳票も入れて）
+            hang, cap, cap_y, v = 0, None, h / 2, self.vcol(nid)
+            if fs:
+                self.vw[v] = max(self.vw[v], self.file_x + FW + 14)
+            reach = 0                                                # 出典の右端（列の左端から）
             if self.cap.get(nid):
-                dx = max(CAP_DX, (units(down[nid]) * LABEL_FONT + 6) / 2 + 6 if down.get(nid) else 0)   # 下へ出る線のラベル（真ん中に乗る）の右から
-                if fs and out_right[nid]:                            # 帳票があり、右へ出る線もある箱: 線を出典の外へ回せないので、出典を、線の手前の幅で折る
-                    self.cap[nid] = [y for x in self.cap[nid] for y in wrap(x, max(36, w / 2 - dx + 2))]
+                text = self.edge_text(self.E[self.down[nid]]) if nid in self.down else ""
+                dx = max(CAP_DX, (units(text) * LABEL_FONT + 6) / 2 + 6 if text else 0)   # 下へ出る線のラベル（真ん中に乗る）の右から
                 cw = math.ceil(max(text_px(x, CAP_FONT) for x in self.cap[nid])) + 3
                 cap, hang = (dx, cw, CAP_LINE * len(self.cap[nid]) + 2), CAP_DY + CAP_LINE * len(self.cap[nid]) + 2
-                reach = L["node_dx"] + w / 2 + dx + cw                # 出典の右端（列の左端から）
-                under = bool(fs) and reach > L["file_dx"] - 4 and (len(fs) > 1 or 5 + stack_h > h + CAP_DY - 1)   # 帳票が、形より下まである: 出典は、その下
-                body = max(h, stack_h + (5 if len(fs) == 1 else 0)) if under else h
-                room = reach + CAP_PAD + (6 + SLOT_DX * out_right[nid] if out_right[nid] and not fs else 0)   # 右へ出る線は、出典の右で折れる
-                self.vw[self.vcol(nid)] = max(self.vw[self.vcol(nid)], room)
-            block[nid] = (body, hang, under, cap)
-            self.row_h[row[nid]] = max(self.row_h[row[nid]], body + hang if under else max(h + hang, stack_h))
+                reach = self.cx + dx + cw
+                self.vw[v] = max(self.vw[v], math.ceil(reach + CAP_PAD))
+            if fs:
+                k = self.file_anchor(fs, reach > self.file_x - FILE_BUS - 4)   # この帳票の線を、まっすぐにする（ほかは、その上下に並べて束ねる）
+                dy = h * (self.file_port(fs, fs[k]) - 0.5) - self.fgeo[fs[k]["id"]][3] / 2
+                y = dy - sum(self.fgeo[f["id"]][3] + FILE_STEP for f in fs[:k])
+                up = max(up, -y)
+                for f in fs:
+                    self.fgeo[f["id"]][1] = y                        # いまは、形の真ん中からの隔たり
+                    y += self.fgeo[f["id"]][3] + FILE_STEP
+                down = max(down, y - FILE_STEP)
+                if reach > self.file_x - FILE_BUS - 4:
+                    cap_y = down                                     # 帳票が、形より下まである: 出典は、その下
+            tall = up + max(down, cap_y + hang)
+            block[nid] = (up, tall, cap, cap_y)
+            self.row_h[row[nid]] = max(self.row_h[row[nid]], tall)
+        self.vw = [math.ceil(w) for w in self.vw]
         self.row_y, y = [], L["first_y"]
         for h in self.row_h:
             self.row_y.append(y)
-            y += h + self.gap
-        self.bottom = y - self.gap + 30
-        self.cap_box, self.file_top = {}, {}                         # ノード → 出典の場所 [x, y, 幅, 高さ]／帳票の重なりの上端（出典を帳票の下に置くとき）
+            y += h + GAP
+        self.bottom = y - GAP + 30
+        self.cap_box = {}                                            # ノード → 出典の場所 [x, y, 幅, 高さ]
         for n in self.main:
-            v, r, g = self.vcol(n["id"]), row[n["id"]], geo[n["id"]]
-            body, hang, under, cap = block[n["id"]]
-            top = self.row_y[r] + (self.row_h[r] - body - hang) / 2  # 形（と帳票）＋出典を、1かたまりで、行の中央に
-            g[0] = self.lx(v) + (L["width"] - g[2]) / 2 if n["type"] in ("start", "end") else self.lx(v) + L["node_dx"]
-            g[1] = top + (body - g[3])                                # 帳票が形より下まであるときは、形を下にそろえる（出典が、形のすぐ下に来る）
-            if under:
-                self.file_top[n["id"]] = top + (5 if len(self.files_of[n["id"]]) == 1 else 0)
+            nid, g = n["id"], geo[n["id"]]
+            left = self.lx(self.vcol(nid))
+            up, tall, cap, cap_y = block[nid]
+            mid = self.row_y[row[nid]] + (self.row_h[row[nid]] - tall) / 2 + up   # 形（と帳票）＋出典を、1かたまりで、行の中央に
+            g[0], g[1] = left + self.cx - g[2] / 2, mid - g[3] / 2
+            for f in self.files_of.get(nid) or []:
+                fg = self.fgeo[f["id"]]
+                fg[0], fg[1] = left + self.file_x, mid + fg[1]
             if cap:
-                self.cap_box[n["id"]] = [g[0] + g[2] / 2 + cap[0], top + body + CAP_DY, cap[1], cap[2]]
+                self.cap_box[nid] = [g[0] + g[2] / 2 + cap[0], mid + cap_y + CAP_DY, cap[1], cap[2]]
+
+    @staticmethod
+    def file_port(fs, f):
+        """帳票の線を、箱の右の辺のどの高さにつなぐか（0＝上端・1＝下端）。読むものと書くものがあるときは、上下に分ける"""
+        return 0.5 if len({x.get("direction") == "out" for x in fs}) == 1 else 0.65 if f.get("direction") == "out" else 0.35
+
+    @staticmethod
+    def file_anchor(fs, cramped):
+        """何番目の帳票を、つなぐ所と同じ高さに置くか。出典の字が帳票の下まで来る（cramped）ときは、いちばん下。読むものと書くものがあるときは、書くものの先頭"""
+        outs = [i for i, f in enumerate(fs) if f.get("direction") == "out"]
+        return outs[0] if 0 < len(outs) < len(fs) else len(fs) - 1 if cramped else len(fs) // 2
+
+    def extra_boxes(self):
+        """線を通さない字（ノードの右肩の、確認事項の番号）"""
+        return [[self.geo[n["id"]][0] + self.geo[n["id"]][2] - 30, self.geo[n["id"]][1] - 8, 50, 16] for n in self.main if self.q_node.get(n["id"])]
+
+    def route(self):
+        """線の道を決める（flow_layout.Router）。通り道: 縦は、列の真ん中と、列の左右のすき間。横は、行の間と、箱の横（判断の頂点の高さ）"""
+        PW = self.S["size"]["process"][0]
+        xs, ys = set(), {g[1] + g[3] / 2 for g in self.geo.values()}
+        for v, w in enumerate(self.vw):
+            left = self.lx(v)
+            a, b = left + self.cx - PW / 2, left + self.cx + PW / 2
+            inner = [b] + [x + bw for nid, (x, _y, bw, _h) in list(self.cap_box.items()) + [(f["id"], self.fgeo[f["id"]]) for fs in self.files_of.values() for f in fs]
+                           if left <= x < left + w]
+            xs |= {left + self.cx} | {a - NOSE - TRACK * i for i in range(TRACKS) if a - NOSE - TRACK * i > left + 5}
+            xs |= {b + NOSE + TRACK * i for i in range(3)} | {max(inner) + 8 + TRACK * i for i in range(3)}
+            xs -= {x for x in xs if left + w - 5 < x < left + w + 5}
+        for y, h in zip(self.row_y, self.row_h):
+            ys |= {y + h + 8 + TRACK * i for i in range(TRACKS if y != self.row_y[-1] else 2)}
+        solid = list(self.geo.values()) + list(self.fgeo.values())
+        shut = set()
+        for nid, fs in self.files_of.items():                        # 帳票と箱の間（帳票の線を束ねる所）も、通さない
+            g, top, end = self.geo[nid], self.fgeo[fs[0]["id"]], self.fgeo[fs[-1]["id"]]
+            solid.append([g[0] + g[2] + 1, min(g[1], top[1]), FILE_GAP, max(g[1] + g[3], end[1] + end[3]) - min(g[1], top[1])])
+            shut.add((nid, "right"))
+        back = flow_order(self.main, self.E)[1]
+        texts = [(t, units(t) * LABEL_FONT + 6) for t in map(self.edge_text, self.E)]
+        down = {u: k for u, k in self.down.items() if self.nodes[u]["type"] == "decision"}
+        r = Router(self.geo, self.row, {n["id"]: n["type"] for n in self.main}, self.E, texts, xs, ys, solid,
+                   list(self.cap_box.values()) + self.extra_boxes(), back, shut, down)
+        r.run()
+        for k, e in enumerate(self.E):
+            if k not in r.paths:
+                print(f"  {self.fl['flow_id']}: 線 {e['from']}→{e['to']} の通り道が見つからない（図に描けない）")
+        self.sides = dict(r.ends)                                    # 線 → (出る辺, 入る辺)
+        self.lines = {k: r.line(k) for k in r.paths}                 # 線 → 折れ点（両端を含む）
+        self.lab = dict(r.labels)                                    # 線 → ラベルの四角
+
+    def widen(self):
+        """レーンの境をまたぐ、線のラベル: またがない所まで、レーンを広げる"""
+        gaps = []
+        for i in range(len(self.lanes) + 1):
+            x = self.lane_x(i)
+            for k, b in self.lab.items():
+                if b[0] - 3 < x < b[0] + b[2] + 3:
+                    right = self.lines[k][0][0] > x                  # 線の出どころのあるほうのレーンに入れる
+                    gaps.append((x + 0.5, x + 4 - b[0]) if right else (x - 0.5, b[0] + b[2] + 4 - x))
+        if not gaps:
+            return
+        f = Widen(gaps)
+        for k, b in self.lab.items():                                # ラベルは、線の出どころと一緒に動く
+            x0 = self.lines[k][0][0]
+            b[0] += f(x0) - x0
+        cols = [f(self.lx(v)) for v in range(len(self.vw) + 1)]
+        for b in list(self.geo.values()) + list(self.cap_box.values()) + list(self.fgeo.values()):
+            b[0] = f(b[0])
+        self.lines = {k: [(f(x), y) for x, y in pts] for k, pts in self.lines.items()}
+        self.vw = [b - a for a, b in zip(cols, cols[1:])]
+
+    def squeeze(self):
+        """何も無い帯を詰める。横は、列を分けたレーンの中だけ（1列のレーンは、テンプレートの幅のまま）"""
+        boxes = list(self.geo.values()) + list(self.cap_box.values()) + list(self.fgeo.values()) + list(self.lab.values()) + self.extra_boxes()
+        xs, ys = [(b[0], b[0] + b[2]) for b in boxes], [(b[1], b[1] + b[3]) for b in boxes]
+        for pts in self.lines.values():
+            for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+                if abs(x0 - x1) < 0.01:
+                    xs.append((x0 - 4, x0 + 4))
+                else:
+                    ys.append((y0 - 4, y0 + 4))
+        edge = [self.lane_x(i) for i in range(len(self.lanes) + 1)]
+        fx = Squeeze(xs + [(x, x) for x in edge], KEEP_X, [(edge[i], edge[i + 1]) for i, k in enumerate(self.ncol) if k > 1])
+        fy = Squeeze(ys, KEEP_Y)
+        cols = [fx(self.lx(v)) for v in range(len(self.vw) + 1)]
+        for i in range(len(self.lanes)):                             # 列の境は、レーンの端だけが図に出る
+            cols[self.v0[i]] = fx(edge[i])
+        cols[-1] = fx(edge[-1])
+        self.vw = [b - a for a, b in zip(cols, cols[1:])]
+        for b in boxes[:len(boxes) - len(self.extra_boxes())]:
+            b[0], b[1] = fx(b[0]), fy(b[1])
+        self.lines = {k: [(fx(x), fy(y)) for x, y in pts] for k, pts in self.lines.items()}
+        self.bottom = fy(self.bottom)
 
     # ---- 描く ----
 
@@ -849,15 +755,12 @@ class FlowDrawing:
             self.page.captions[nid] = [round(v, 1) for v in b]
 
     def draw_files(self):
-        """帳票（プロセスの右に小さく。参照の点線でつなぐ）"""
+        """帳票（プロセスの右に小さく）と、箱へつなぐ線。線は、帳票のすぐ左の縦の線に束ねて、箱の右の辺に 1 本でつなぐ。読むものと書くものがあるときは、つなぐ所を上下に分ける"""
         S, page = self.S, self.page
         for nid, fs in self.files_of.items():
             g = self.geo[nid]
-            fy = self.file_top.get(nid, g[1] + 5 if len(fs) == 1 else self.row_y[self.row[nid]])
             for f in fs:
-                fg = self.fgeo[f["id"]]
-                fg[0], fg[1] = self.lx(self.vcol(nid)) + self.L["file_dx"], fy
-                fy += fg[3] + 5
+                fg, out = self.fgeo[f["id"]], f.get("direction") == "out"
                 attrs = {"node_id": f["id"], "node_type": "file"}
                 if f.get("sources"):
                     attrs["src"] = "; ".join(src_label(self.ctx["manifest"], s) for s in f["sources"])
@@ -865,8 +768,14 @@ class FlowDrawing:
                 style = add_style(S["node"]["file"], self.ext["inferred"]) if f.get("inferred") else S["node"]["file"]
                 page.vertex(f["id"], f"{esc(f['id'])}<br>{esc(f['label'])}", style, fg[0], fg[1], fg[2], fg[3], attrs=attrs)
                 page.nodes[f["id"]] = [round(v, 1) for v in fg]
-                a, b = (nid, f["id"]) if f.get("direction") == "out" else (f["id"], nid)
-                page.edge(f"ref-{f['id']}", "", S["edge"]["ref"], a, b)
+                at = self.file_port(fs, f)
+                y0, y1, bus = g[1] + g[3] * at, fg[1] + fg[3] / 2, fg[0] - (FILE_GAP - FILE_BUS if out else FILE_BUS)
+                pts = simplify([(g[0] + g[2], y0), (bus, y0), (bus, y1), (fg[0], y1)])
+                ends = f"exitX=1;exitY={at};exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" if out \
+                    else f"exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY={at};entryDx=0;entryDy=0;"
+                if not out:
+                    pts.reverse()
+                page.edge(f"ref-{f['id']}", "", add_style(S["edge"]["ref"], ends), *((nid, f["id"]) if out else (f["id"], nid)), points=pts[1:-1])
 
     def draw_badges(self):
         """確認事項の番号（ノードの右肩）"""
@@ -877,199 +786,49 @@ class FlowDrawing:
                 self.page.vertex(f"q-{n['id']}", qs[0] + ("他" if len(qs) > 1 else ""), self.ext["badge"], g[0] + g[2] - 30, g[1] - 8,
                                  50 if len(qs) > 1 else 44, 16, attrs={"tooltip": "確認事項: " + ", ".join(qs)})
 
-    # ---- 線。横は行と行の間、縦はレーン左の通り道を使い、ノードを貫かないようにする ----
-
-    def rect(self, i):
-        x, y, w, h = self.geo[i]
-        cap = self.cap_box.get(i) if hasattr(self, "cap_box") else None
-        out = cap[0] + cap[2] - self.lx(self.vcol(i)) + 6 if cap and cap[0] + cap[2] > x + w + 2 else 0   # 出典が形の右へ出ている: 右へ出る線は、その先で折る
-        return {"cx": x + w / 2, "cy": y + h / 2, "top": y, "bottom": y + h, "left": x, "right": x + w,
-                "lane": self.vcol(i), "row": self.row[i], "type": self.nodes[i]["type"], "cap_out": out}
-
-    def clear(self, kind, pos, a, b, e):
-        """通り道（kind: 縦 "v"・横 "h"、pos: その x か y、a〜b: 走る範囲）に、行き先の違う別の線が乗っていないか。
-        同じ行き先の線は、合流するので重なってよい。端どうしが近いだけでも、1本につながって見えるので、乗っているとみなす"""
-        a, b = min(a, b), max(a, b)
-        return not any(k == kind and abs(p - pos) < TRACK_NEAR and c < b + TRACK_PAD and a < d + TRACK_PAD and o["to"] != e["to"]
-                       for k, p, c, d, o in self.tracks)
-
-    def lay(self, pts, e):
-        """引いた線の線分を、通り道の記録に足す"""
-        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
-            if abs(x0 - x1) < 0.5 and abs(y0 - y1) > 0.5:
-                self.tracks.append(("v", x0, min(y0, y1), max(y0, y1), e))
-            elif abs(y0 - y1) < 0.5 and abs(x0 - x1) > 0.5:
-                self.tracks.append(("h", y0, min(x0, x1), max(x0, x1), e))
-
-    def gap_y(self, r, x0, x1, e):
-        """行 r の下のすき間を横に走る y。使うたびに少しずらし、行き先の違う別の線が同じ所を走っていたら、空いている段へ移る"""
-        k = self.gap_use.get(r, 0)
-        self.gap_use[r] = k + 1
-        base = self.row_y[r] + self.row_h[r] + 10
-        ys = [base + self.pitch * ((k + i) % 4) for i in range(4)] + [base + 4 * self.pitch]
-        return next((y for y in ys if self.clear("h", y, x0, x1, e)), ys[0])
-
-    def chan_x(self, lane, y0, y1, e):
-        """レーンの左端の通り道を縦に走る x。同じ行き先の線が通っている所があれば、そこへまとめる。
-        無ければ、使うたびに少しずらし、行き先の違う別の線が同じ所を走っていたら、空いている所へ移る"""
-        k = self.chan_use.get(lane, 0)
-        self.chan_use[lane] = k + 1
-        xs = [self.lx(lane) + 18 + 9 * ((k + i) % 6) for i in range(6)]
-        same = [p for kind, p, _c, _d, o in self.tracks if kind == "v" and o["to"] == e["to"] and p in xs]
-        return next((x for x in same + xs if self.clear("v", x, y0, y1, e)), xs[0])
-
-    def top_x(self, t, y, e, from_x):
-        """行き先に上から入る x。真ん中の線を、行き先の違う別の線（真上のノードから下へ出る線）が使っていたら、線の来る側へずらす"""
-        half, sign = (t["right"] - t["left"]) / 2, 1 if from_x >= t["cx"] else -1
-        for d in (0, sign * TOP_DX, sign * 2 * TOP_DX, -sign * TOP_DX, -sign * 2 * TOP_DX):
-            if abs(d) < half - 8 and self.clear("v", t["cx"] + d, y, t["top"], e):
-                return t["cx"] + d
-        return None
-
-    def entry_point(self, t, entry):
-        """入る辺 → (entryX, entryY, 外形に合わせるか)・入る点。上から真ん中をずらして入るときは ("top", x)"""
-        if isinstance(entry, tuple):
-            w, h, dx = t["right"] - t["left"], t["bottom"] - t["top"], entry[1] - t["cx"]
-            dy = abs(dx) * h / w if t["type"] == "decision" else 0   # ひし形は、上の辺が斜め
-            return (round(0.5 + dx / w, 4), round(dy / h, 4), 0), (entry[1], t["top"] + dy)
-        if entry == "left":                                          # 左から入る高さは、同じノードから左へ出る線と重ならない所（ひし形は、辺が斜め）
-            w, f = t["right"] - t["left"], t.get("lfrac", 0.5)
-            dx = abs(f - 0.5) * w if t["type"] == "decision" else 0
-            return (round(dx / w, 4), f, 0 if dx else 1), (t["left"] + dx, t.get("ly", t["cy"]))
-        return (*ENTRY[entry], 1), {"top": (t["cx"], t["top"]), "right": (t["right"], t["cy"])}[entry]
-
-    def exit_sides(self):
-        """線ごとに、出る辺（下・左・右）と、その辺の何本目か（0 から）を決める。
-        下へ進む線のうち1本（同じレーンでいちばん近い先）を下から、残りを左右から出す。同じ辺の2本目からは、出口をずらして描く"""
-        E, row, outs, side, slot = self.E, self.row, {}, {}, {}
-        for k, e in enumerate(E):
-            outs.setdefault(e["from"], []).append(k)
-        for u, ks in outs.items():
-            s = self.rect(u)
-            fwd = [k for k in ks if row[E[k]["to"]] > s["row"]]
-            maink = None
-            if fwd:
-                same = [k for k in fwd if self.rect(E[k]["to"])["lane"] == s["lane"]]
-                maink = min(same, key=lambda k: row[E[k]["to"]]) if same else fwd[0]
-                side[maink] = "bottom"
-            used = collections.Counter()
-            for k in ks:
-                if k == maink:
-                    continue
-                t = self.rect(E[k]["to"])
-                want = "right" if (row[E[k]["to"]] > s["row"] and t["lane"] > s["lane"]) else "left"
-                across = self.col and row[E[k]["to"]] > s["row"] and t["lane"] != s["lane"]      # 列を分けた図: となりの列へ進む線は、その側から出す
-                if used[want] > used["left" if want == "right" else "right"] and not across:      # 左右の少ないほうへ
-                    want = "left" if want == "right" else "right"
-                side[k], slot[k] = want, used[want]
-                used[want] += 1
-            if self.col:                                             # 同じ側の列へ何本も出すときは、近い列への線を下から出す（遠い列への線と、交わらない）
-                for sd in ("left", "right"):
-                    ks2 = [k for k in ks if side.get(k) == sd and row[E[k]["to"]] > s["row"] and self.rect(E[k]["to"])["lane"] != s["lane"]]
-                    if len(ks2) > 1 and len(ks2) == used[sd] <= len(SLOT_Y):
-                        ys = sorted(SLOT_Y[:len(ks2)], reverse=True)
-                        for k, y in zip(sorted(ks2, key=lambda k: abs(self.rect(E[k]["to"])["lane"] - s["lane"])), ys):
-                            slot[k] = SLOT_Y.index(y)
-        return side, slot
-
-    def route(self, s, t, sd, occupied, slot=0, e=None):
-        """線の折れ点と、入る辺（上・左・右。上から真ん中をずらして入るときは ("top", x)）。
-        s・t は両端のノードの位置（rect）、sd は出る辺、slot はその辺の何本目か、e はその線（通り道が、ほかの線と重ならないように選ぶ）"""
-        stub = self.lx(s["lane"]) + (self.L["node_dx"] - 9 - SLOT_DX * slot if sd == "left"
-                                     else max(self.L["node_dx"] + self.S["size"]["process"][0] + 8, s.get("cap_out", 0)) + SLOT_DX * slot)
-        start = [] if sd == "bottom" else [(stub, s["cy"])]          # 左右から出るときは、まずノードの横へ出る
-        down_x = s["cx"] if sd == "bottom" else stub
-        e, ly = e or {"from": None, "to": None}, t.get("ly", t["cy"])
-        if t["row"] > s["row"]:                                      # 下へ進む線
-            free = not any((t["lane"], r) in occupied for r in range(s["row"] + 1, t["row"]))   # 行き先のレーンの途中にノードが無い
-            if sd == "bottom" and s["lane"] == t["lane"] and free and abs(s["cx"] - t["cx"]) < 1:
-                return [], "top"                                     # まっすぐ下
-            floor = self.row_y[s["row"]] + self.row_h[s["row"]]
-            if self.col and s["lane"] != t["lane"]:                  # 列を分けた図
-                lo, hi = sorted((s["lane"], t["lane"]))
-                if sd != "bottom" and free and not any((v, s["row"]) in occupied for v in range(lo, hi + 1) if v != s["lane"]):
-                    edge_x = s["left"] if sd == "left" else s["right"]   # 判断の横から出て、となりの列の箱へ、上から入る
-                    tx = self.top_x(t, s["cy"], e, edge_x)
-                    if tx is not None and self.clear("h", s["cy"], edge_x, tx, e):
-                        return [(tx, s["cy"])], "top" if tx == t["cx"] else ("top", tx)
-                if sd == "bottom" and not free and not any((s["lane"], r) in occupied for r in range(s["row"] + 1, t["row"])):
-                    gy = self.gap_y(t["row"] - 1, s["cx"], t["cx"], e)   # 自分の列をまっすぐ下りて、合流するノードの上で1本になる
-                    tx = self.top_x(t, gy, e, s["cx"])
-                    if tx is not None and self.clear("v", s["cx"], s["bottom"], gy, e):
-                        return [(s["cx"], gy), (tx, gy)], "top" if tx == t["cx"] else ("top", tx)
-            if free:
-                tx = self.top_x(t, floor, e, down_x)
-                if tx is not None:
-                    gy = self.gap_y(s["row"], down_x, tx, e)
-                    return start + [(down_x, gy), (tx, gy)], "top" if tx == t["cx"] else ("top", tx)
-                side = "right" if down_x >= t["cx"] else "left"       # 真ん中も、ずらした所も空いていない（丸い終了など）: 横から入る
-                sx = t["right"] + 14 if side == "right" else t["left"] - 14
-                gy = self.gap_y(s["row"], down_x, sx, e)
-                return start + [(down_x, gy), (sx, gy), (sx, t["cy"])], side
-            if sd == "left" and s["lane"] == t["lane"]:
-                cx = self.chan_x(t["lane"], s["cy"], ly, e)
-                return [(cx, s["cy"]), (cx, ly)], "left"
-            cx = self.chan_x(t["lane"], floor, ly, e)
-            gy = self.gap_y(s["row"], down_x, cx, e)
-            return start + [(down_x, gy), (cx, gy), (cx, ly)], "left"
-        if s["lane"] == t["lane"] and sd == "left":                  # 戻りの線・同じ行の線は、行き先の左から入る
-            cx_t = self.chan_x(t["lane"], s["cy"], ly, e)
-            return [(cx_t, s["cy"]), (cx_t, ly)], "left"
-        if sd == "left":
-            floor = self.row_y[t["row"]] + self.row_h[t["row"]]
-            cx_s, cx_t = self.chan_x(s["lane"], s["cy"], floor, e), self.chan_x(t["lane"], ly, floor + self.gap, e)
-            gy = self.gap_y(t["row"], cx_s, cx_t, e)
-            return [(cx_s, s["cy"]), (cx_s, gy), (cx_t, gy), (cx_t, ly)], "left"
-        floor = self.row_y[s["row"]] + self.row_h[s["row"]]
-        cx_t = self.chan_x(t["lane"], ly, floor + self.gap, e)
-        gy = self.gap_y(s["row"], stub, cx_t, e)
-        return [(stub, s["cy"]), (stub, gy), (cx_t, gy), (cx_t, ly)], "left"
-
     def draw_edges(self):
+        """線。あとに書いた線が、先に書いた線をまたぐ（jumpStyle=arc）ので、縦の線がまたぐ順に書く"""
         S, ext, nodes = self.S, self.ext, self.nodes
-        occupied = {(self.vcol(n["id"]), self.row[n["id"]]) for n in self.main}
-        side, slot = self.side, self.slot
-        out_left = collections.defaultdict(set)                      # ノード → 左へ出る線の、出口の高さ（辺の高さに対する比）
-        for k, e in enumerate(self.E):
-            if side[k] == "left":
-                out_left[e["from"]].add(SLOT_Y[slot.get(k, 0) % len(SLOT_Y)])
-        in_y = lambda u: next((y for y in SLOT_Y if y not in out_left[u]), 0.5)   # 左から入る線は、左へ出る線と同じ高さを使わない（同じ所を逆向きに走って見える）
-        for k, e in enumerate(self.E):                               # ノードの真下へ出る線は、下のすき間の真ん中を先に取る（あとから上へ入る別の線が、そこを避ける）
-            if side[k] == "bottom":
-                s = self.rect(e["from"])
-                self.tracks.append(("v", s["cx"], s["bottom"], self.row_y[s["row"]] + self.row_h[s["row"]] + self.gap, e))
         label_extra = "".join(p + ";" for p in S["edge"]["flow_label"].split(";") if p and p not in S["edge"]["flow"].split(";"))
-        for k, e in enumerate(self.E):
-            s, t, sd, n = self.rect(e["from"]), self.rect(e["to"]), side[k], slot.get(k, 0)
-            t.update(lfrac=in_y(e["to"]), ly=t["top"] + in_y(e["to"]) * (t["bottom"] - t["top"]))
-            ex = EXIT[sd] if sd == "bottom" else (EXIT[sd][0], SLOT_Y[n % len(SLOT_Y)])
-            if sd != "bottom":                                       # 左右から出る線は、出口の高さで横へ出る
-                s = dict(s, cy=s["top"] + ex[1] * (s["bottom"] - s["top"]))
-            pts, entry = self.route(s, t, sd, occupied, n, e)
-            en, p1 = self.entry_point(t, entry)
-            kind = e.get("kind") or ("system" if "system" in (nodes[e["from"]]["type"], nodes[e["to"]]["type"]) else "flow")
-            style = S["edge"]["system"] if kind == "system" else S["edge"]["flow"]
-            text = self.edge_text(e)
+        self.joints = joints(self.lines, self.E)
+        kind = lambda e: e.get("kind") or ("system" if "system" in (nodes[e["from"]]["type"], nodes[e["to"]]["type"]) else "flow")
+        for k in jump_order(self.lines, {k for k in self.lines if kind(self.E[k]) == "system"}):
+            e, pts, (sd, en) = self.E[k], self.lines[k], self.sides[k]
+            style = S["edge"]["system"] if kind(e) == "system" else S["edge"]["flow"]
+            text, lab = self.edge_text(e), None
             if text:
-                style = add_style(add_style(add_style(style, label_extra), ext["edge_label_bg"]), LABEL_ALIGN[sd])
-            if e.get("inferred"):
-                style = add_style(style, ext["inferred"])
-            style = add_style(style, f"exitX={ex[0]};exitY={ex[1]};exitDx=0;exitDy=0;entryX={en[0]};entryY={en[1]};entryDx=0;entryDy=0;" + ("" if en[2] else "entryPerimeter=0;"))
-            lab = None
-            if text:
-                lab = (-1, 0, 13) if sd == "bottom" else (-1, -5 if sd == "left" else 5, -9)
-            p0 = {"bottom": (s["cx"], s["bottom"]), "left": (s["left"], s["cy"]), "right": (s["right"], s["cy"])}[sd]
-            self.lay([p0] + pts + [p1], e)
-            if text and sd != "bottom":                              # 横へ伸びるラベルが図の端を越えると、書き出した画像が配置より大きくなる（照合シートの赤枠がずれる）
-                w = units(text) * LABEL_FONT + 6
-                self.page.grow(p0[0] - 5 - w if sd == "left" else p0[0] + 5, p0[1] - 18, w, 18)
-            eid = self.page.edge(f"e-{e['from']}-{e['to']}", esc(text), style, e["from"], e["to"], points=pts, label=lab)
-            self.page.edges.append({"id": eid, "from": e["from"], "to": e["to"],
-                                    "points": [[round(x, 1), round(y, 1)] for x, y in [p0] + pts + [p1]]})
+                style = add_style(add_style(style, label_extra), ext["edge_label_bg"])
+                b = self.lab[k]                                      # ラベルの真ん中を、線の始まりからの隔たりで書く
+                lab = (-1, b[0] + b[2] / 2 - pts[0][0], b[1] + b[3] / 2 - pts[0][1])
+                self.page.grow(*b)                                   # ラベルが図の端を越えると、書き出した画像が配置より大きくなる（照合シートの赤枠がずれる）
+            (ex, ey), (nx, ny) = EXIT[sd], ENTRY[en]
+            style = add_style(add_style(style, ext["line_jump"]),
+                              f"exitX={ex};exitY={ey};exitDx=0;exitDy=0;entryX={nx};entryY={ny};entryDx=0;entryDy=0;")
+            eid = self.page.edge(f"e-{e['from']}-{e['to']}", esc(text), style, e["from"], e["to"], points=pts[1:-1], label=lab)
+            joint = [(x, y, dx, dy) for x, y, dx, dy in self.joints.get(k, ())]
+            for x, y, dx, dy in joint:
+                self.page.joint(eid, pts, (x, y), (dx, dy), ext["joint"], re.search(r"strokeColor=([^;]+)", style).group(1))
+            self.page.edges.append(dict({"id": eid, "from": e["from"], "to": e["to"], "points": [[round(x, 1), round(y, 1)] for x, y in pts]},
+                                        **({"label": [round(v, 1) for v in self.lab[k]]} if text else {}),
+                                        **({"joints": [[round(x, 1), round(y, 1), dx, dy] for x, y, dx, dy in joint]} if joint else {})))
+
+
+def fails(page):
+    """配置の点検が FAIL にする所の数（箱の重なり・線が箱を貫く・線どうしの重なり・出典の字の重なり）"""
+    from check_layout import page_problems
+    return [text for kind, text in page_problems(page.layout()) if kind == "fail"]
 
 
 def flow_page(fl, ctx):
-    return FlowDrawing(fl, ctx).build()
+    """フロー1本。分かれた道を横に並べて描き、配置の点検が FAIL にする所があれば、縦一列でも描いて、少ないほうを採る"""
+    page = FlowDrawing(fl, ctx).build()
+    bad = fails(page)
+    if bad:
+        plain = FlowDrawing(fl, ctx, spread=False).build()
+        if len(fails(plain)) < len(bad):
+            print(f"  {fl['flow_id']}: 横に並べると、線・箱が重なる所がある（{len(bad)} か所）。縦一列で描き直した")
+            return plain
+    return page
 
 
 class OverviewDrawing:
@@ -1239,7 +998,7 @@ def with_font(style, font=OUTPUT_FONT):
 
 def render(name, pages):
     """ページの並び → (draw.io の文字, 配置)。書き出し（write）と、点検の作り直し（check_flow.py）が使う。
-    どのセル（箱・線・凡例・注記）にも、書体（OUTPUT_FONT）を足す"""
+    どのセル（箱・線・確認事項の欄）にも、書体（OUTPUT_FONT）を足す"""
     mx = ET.Element("mxfile", {"host": "app.diagrams.net", "agent": "asis-flow-skill", "version": "24.0.0"})
     for p in pages:
         d = copy.deepcopy(p.diagram)
