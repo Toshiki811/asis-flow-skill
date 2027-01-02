@@ -101,7 +101,7 @@ SHIFT_MIN, SHIFT_SHARE = 3, 0.3                                      # 同じ向
 # お客様に渡す納品物（out/ の中。PNG は out/png/）と、作業の記録。納品の門（deliver.py）・文字の走査・進み具合が使う
 FLOW_FIG, ACT_FIG, MATRIX_BOOK = "業務フロー_as-is", "アクティビティ図.drawio", "業務マトリクス一覧.xlsx"   # 業務フローの図は、分けると 業務フロー_as-is_<分類>.drawio
 REPORTS = ("確認事項一覧.md", "確認事項一覧.xlsx", "出典対応表.md", "出典対応表.csv", "階層と業務分類.md")
-DELIVERABLES = (f"{FLOW_FIG}*.drawio", f"{FLOW_FIG}*.xlsx", ACT_FIG, MATRIX_BOOK) + REPORTS   # 図の Excel 版（build_excel_flow.py）は任意。out/ にあれば入れる
+DELIVERABLES = (f"{FLOW_FIG}*.xlsx", f"{FLOW_FIG}*.drawio", ACT_FIG, MATRIX_BOOK) + REPORTS   # 業務フローの図の納品は Excel（build_excel_flow.py）。もとの draw.io も一緒に渡す
 NUMBERS_FILE = "納品の数"                                              # 納品の門が書く数（out/納品の数.md・.json）
 BASELINE_FILE = "現状の処理時間.json"                                    # 納品の門が書く、現状の処理時間の写し（BPR の比較の基準。表の版つき）
 RECORDS = ("チェック_*.txt", "照合シート_*.pdf", "差分照合シート_*.pdf", "原典照合レビュー_採否表.md", f"{NUMBERS_FILE}.md", f"{NUMBERS_FILE}.json", BASELINE_FILE)

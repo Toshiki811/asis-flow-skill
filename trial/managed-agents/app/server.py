@@ -354,7 +354,7 @@ SCRIPTS = [(r"inventory\.py", 1, "資料を数える"), (r"render_pages\.py", 2,
            (r"--stage hierarchy", 3, "階層を点検する"), (r"pages\.py (batches|lines)|check_extract\.py", 4, "読み取った内容を確かめる"),
            (r"pages\.py (outline|digest|pagemap|terms|links|taxonomy|orphans)|--stage structure", 5, "用語と業務分類を整理する"),
            (r"draft_flow\.py", 6, "フローの下書きを作る"), (r"apply_edits\.py|renumber\.py|plan-flows|--stage flow", 6, "フローを組み立てる"),
-           (r"build_drawio\.py|check_layout\.py|build_matrix\.py|run\.py", 7, "図と一覧表に書き出す"),
+           (r"build_drawio\.py|build_excel_flow\.py|check_layout\.py|build_matrix\.py|run\.py", 7, "図と一覧表に書き出す"),
            (r"make_compare\.py|review\.py|--stage review", 8, "原典との照合を整理する"),
            (r"build_reports\.py|deliver\.py|--stage (reports|deliverables)", 9, "報告書をまとめる"), (r"/mnt/session/outputs", 0, "成果物を置く")]
 WRITES = [(r"hierarchy\.json", 3, "階層の判定を書く"), (r"cards/([^/]+)/p(\d+)", 4, "ページを書き起こす"), (r"glossary\.json", 5, "用語をそろえる"),

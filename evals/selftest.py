@@ -2931,7 +2931,7 @@ def gate_tests(tmp, good):
     run("review.py", w, "draft")
     code, text = run("deliver.py", w, "--to", str(dest))
     files = {p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()}
-    want = {"納品物/業務フロー_as-is.drawio", "納品物/業務マトリクス一覧.xlsx", "納品物/確認事項一覧.xlsx", "納品物/確認事項一覧.md", "納品物/出典対応表.md",
+    want = {"納品物/業務フロー_as-is.xlsx", "納品物/業務フロー_as-is.drawio", "納品物/業務マトリクス一覧.xlsx", "納品物/確認事項一覧.xlsx", "納品物/確認事項一覧.md", "納品物/出典対応表.md",
             "納品物/出典対応表.csv", "納品物/階層と業務分類.md", "作業の記録/チェック_フロー.txt", "作業の記録/チェック_配置.txt", "作業の記録/原典照合レビュー_採否表.md",
             "作業の記録/納品の数.md", "作業の記録/納品の数.json", "作業の記録/照合シート_F01.pdf", "作業の記録/現状の処理時間.json"}
     _c, st = run("status.py", w)
@@ -5292,13 +5292,23 @@ def excel_tests(tmp, good):
     out.append((f"Excel 版: 交わる線は、交点で切って、半円の図形を挟む（{jumps} か所）。またいだ線も、道は draw.io と同じ{'（' + str(worst[:3]) + '）' if worst else ''}", jumps > 0 and not worst))
     again = X.members(path)
     run("build_excel_flow.py", w)
+    stale_book = path.read_bytes()
     code, text = run("check_flow.py", w, "--stage", "drawio")
     out.append(("Excel 版: 作り直しても同じ中身。図と合っていれば、点検は FAIL 0", X.members(path) == again and code == 0 and "0 FAIL" in text))
     edit(w / "flows/F01.flow.json", lambda f: node(f, "P-001").update(label="別の作業を確かめる"))
     _code, text = run("status.py", w)
     todo = next((ln for ln in text.splitlines() if "build_drawio.py" in ln), "")
-    out.append(("Excel 版: out/ にあれば、次にやること（status・run）の書き出しの並びに、図のすぐあとで入る", "build_drawio.py" in todo.split("build_excel_flow.py")[0] and "build_excel_flow.py" in todo))
+    out.append(("Excel 版: 次にやること（status・run）の書き出しの並びに、図のすぐあとで入る", "build_drawio.py" in todo.split("build_excel_flow.py")[0] and "build_excel_flow.py" in todo))
+    path.unlink()
+    _code, text = run("status.py", w)
+    todo = next((ln for ln in text.splitlines() if "build_drawio.py" in ln), "")
+    out.append(("Excel 版: まだ無くても、書き出しの並びに入る（頼まれなくても、いつも作る）", "&& python3 scripts/build_excel_flow.py" in todo))
     run("build_drawio.py", w)
+    _code, text = run("status.py", w)
+    import deliver
+    said = deliver.stale(w)
+    out.append(("Excel 版: 図だけを書き出し直して、Excel が無いと、次にやることに出て、納品の門も通らない", "python3 scripts/build_excel_flow.py -w" in text and "業務フロー_as-is.xlsx が無い・図より古い" in said))
+    path.write_bytes(stale_book)
     code, text = run("check_flow.py", w, "--stage", "drawio", "--all-lines")
     out.append(("Excel 版: 図を書き出し直して、Excel を作り直していないと FAIL", code == 1 and any(ln.startswith("FAIL") and "業務フロー_as-is.xlsx: もとの図（.drawio）と違う" in ln for ln in text.splitlines())))
     return out

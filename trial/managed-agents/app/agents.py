@@ -56,7 +56,7 @@ LEAD = """あなたは、業務マニュアルから as-is（現状）の業務�
 # 終わり方
 - 工程9（報告書）と `check_flow.py --stage reports`・`--stage deliverables` が FAIL 0 になったら、`deliver.py -w <WORK> --check` を実行する。納品の門は、draw.io の PNG の所だけは、この環境では通らない。ほかに残りがあれば直す。
 - 工程7が終わったときと、最後に、次を実行する（前のものは上書きする）:
-  `cp <WORK>/out/業務フロー_as-is.drawio <WORK>/out/業務マトリクス一覧.xlsx <WORK>/out/下見/*.png /mnt/session/outputs/`
+  `cp <WORK>/out/業務フロー_as-is.xlsx <WORK>/out/業務フロー_as-is.drawio <WORK>/out/業務マトリクス一覧.xlsx <WORK>/out/下見/*.png /mnt/session/outputs/`
   最後は、これに加えて `<WORK>/out/確認事項一覧.xlsx <WORK>/out/出典対応表.csv <WORK>/out/階層と業務分類.md` も。
 - 最後の返事は、フローの数・確認事項の数（重要度 高 は中身も）・照合の結果・できなかったことを、10 行までで。機械の点検が通ったことを、正しいことの証明として書かない。"""
 

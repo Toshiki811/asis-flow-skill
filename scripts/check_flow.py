@@ -65,7 +65,7 @@
   FAIL  XML の破綻・id の重複・両端の無い線／テンプレートに無い色・形／flow.json と図の不一致（ノード・線・レーン）
   FAIL  出典の属性が無いノード／行き先の無いページリンク／フローのページが足りない
   FAIL  図・配置が、いまのデータから作り直したものと違う（作成日を除いて完全一致。手で直した・データを直したあと書き出していない）
-  FAIL  図の Excel 版（out/業務フロー_as-is*.xlsx。任意。あるときだけ見る）が、いまの図から書き出したものと違う
+  FAIL  図の Excel 版（out/業務フロー_as-is*.xlsx）が、いまの図から書き出したものと違う（無いのは、納品の門が見る）
 [matrix]
   FAIL  業務マトリクス一覧が無い・読めない／いまのデータから組み立て直した中身と違うセルがある（フローを直したあと書き出し直していない・手で直した）
   FAIL  式のセルに保存した計算の結果が、式を計算し直した値と違う／フロー図の PNG へのリンクの先が無い・PNG があるのにリンクが無い
@@ -1581,7 +1581,7 @@ def check_regenerated(cx, rp, files, styles):
     for name in sorted(set(want) - {p.name for p in files}):
         rp.fail(f"{name} が無い（書き出していない）")
     from build_excel_flow import stale_books
-    for p, why in stale_books(cx.work / "out"):                      # 図の Excel 版（任意）は、図から作ったままか
+    for p, why in stale_books(cx.work / "out"):                      # 図の Excel 版は、図から作ったままか
         rp.fail(f"{p.name}: {why}。python3 scripts/build_excel_flow.py -w <作業フォルダ> で書き出し直すか、out/ から外す")
 
 

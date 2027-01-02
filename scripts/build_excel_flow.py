@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""build_excel_flow.py — 書き出した業務フローの図（draw.io）を、同じ見た目の Excel の図形に写す（任意。正本は draw.io）。
+"""build_excel_flow.py — 書き出した業務フローの図（draw.io）を、同じ見た目の Excel の図形に写す（納品する業務フローは、この Excel。もとの draw.io も一緒に渡す）。
 
   python3 scripts/build_excel_flow.py -w <作業フォルダ>          # out/業務フロー_as-is.xlsx（draw.io の 1 ページ＝1 シート）
 
@@ -10,7 +10,7 @@
   別ページへのリンク: シートへのハイパーリンク。マウスを乗せると出る出典・引用は、図形の代替テキストに入れる
   シートは 15pt の方眼。レーンの見出しまでを固定して表示し、1 ページに収めて印刷する
 中身は .drawio だけから作る（フローを直すときは、flow.json・直しの一覧を直し、build_drawio.py のあとで、これを実行し直す）。
-同じ図からは、いつも同じ中身になる。out/ にこの Excel があるときは、check_flow.py が図との違いを見て、deliver.py が図と一緒に書き出し直して納品物に入れる。
+同じ図からは、いつも同じ中身になる。check_flow.py が図との違いを見る。deliver.py は、無い・図より古いときに図と一緒に書き出し直して、納品物に入れる。
 """
 import argparse
 import html
@@ -522,7 +522,7 @@ def members(data):
 
 
 def stale_books(out):
-    """out/ にある Excel のうち、いまの図から作ったものと違うもの: [(ファイル, 理由)]（圧縮の違いは見ない。無いのは構わない）"""
+    """out/ にある Excel のうち、いまの図から作ったものと違うもの: [(ファイル, 理由)]（圧縮の違いは見ない。無いのは、納品の門 deliver.py が見る）"""
     bad = []
     for p in sorted(out.glob(f"{FLOW_FIG}*.xlsx")):
         fig = p.with_suffix(".drawio")

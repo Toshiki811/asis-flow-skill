@@ -75,7 +75,7 @@ async function home() {
   });
   main.replaceChildren(
     h('h1', {}, 'マニュアルから、いまの業務フローを起こす'),
-    h('p', { class: 'lead' }, '資料を渡すと、ページを1枚ずつ読んで、現状の業務フロー図（draw.io）と一覧表を作ります。途中で2回、読み方が合っているかを確かめます。'),
+    h('p', { class: 'lead' }, '資料を渡すと、ページを1枚ずつ読んで、現状の業務フロー図と一覧表を、Excel で作ります。途中で2回、読み方が合っているかを確かめます。'),
     h('div', { class: 'home' },
       h('form', { class: 'sheet stack', onsubmit: begin(false) },
         drop, list,
@@ -253,7 +253,7 @@ async function job(id) {
     fill(resultBox, h('section', { class: 'sheet stack' }, h('h2', {}, finished() ? '成果物' : '途中の図（まだ変わります）'),
       pic && h('div', {}, h('div', { class: 'tabs', role: 'tablist' }, pics.map((f, i) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(f === pic), onclick: () => { S.tab = i; drawResult(); } }, label(f)))),
         h('a', { class: 'view', href: url(pic), target: '_blank', rel: 'noopener', title: '大きく開く' }, h('img', { src: url(pic), alt: label(pic) + 'の図の下見' }))),
-      pic && h('p', { class: 'soft small' }, '図は下見です。字の幅などが、draw.io で開いたときと少し違います。'),
+      pic && h('p', { class: 'soft small' }, '図は下見です。字の幅などが、Excel・draw.io で開いたときと少し違います。'),
       h('ul', { class: 'files' }, rest.map(f => h('li', {}, h('span', {}, f.name, h('span', { class: 'soft small num' }, `　${Math.max(1, Math.round(f.size / 1024))} KB`)), h('a', { class: 'btn low', href: url(f), download: f.name }, '受け取る'))))));
   }
 
