@@ -6,6 +6,8 @@
 
 拠点ごと（海外拠点・支店）のマニュアルを比べて、拠点間の業務の差を出すときは、このスキルを拡張した [site-compare-skill](https://github.com/Toshiki811/site-compare-skill)（拠点間比較。別のリポジトリで非公開。このスキルの部品を使うので、このリポジトリのとなりに並べて複製する）を使う。拠点ごとの as-is はこのスキルで作り、比較の側で、用語・業務種別・タスクを突き合わせ、拠点タスク一覧・拠点のタスク別業務フロー・複雑性ヒートマップを出す。
 
+できた業務マトリクス一覧から、どこを AI化したらよいかを見るときは、[ai-heatmap-skill](ai-heatmap-skill/README.md)（AI化ヒートマップ。このリポジトリの中の、別のスキル）を使う。現行の処理時間をもとに、業務 × 動作の種類の欄を高・中・低で色分けして、Excel と HTML で出す。
+
 ## 考え方
 
 - **原典に書いてあることだけを図にする。** 書いていないことは補わず、推定として印を付けて確認事項に出す。
@@ -48,13 +50,14 @@ pip3 install pymupdf python-pptx openpyxl pillow oletools
 
 ### スキルとして入れる
 
-- このリポジトリを開いた Claude Code（クラウドのセッションも）は、`.claude/skills/` から asis-flow-skill を読む。`/asis-flow-skill` が `/` の候補に出る（何もしなくてよい）。`.claude/skills/asis-flow-skill/` の中身は、直下の `SKILL.md`・`scripts` などへのリンク。
+- このリポジトリを開いた Claude Code（クラウドのセッションも）は、`.claude/skills/` から asis-flow-skill と ai-heatmap-skill を読む。`/asis-flow-skill`・`/ai-heatmap-skill` が `/` の候補に出る（何もしなくてよい）。`.claude/skills/asis-flow-skill/` の中身は、直下の `SKILL.md`・`scripts` などへのリンク。`.claude/skills/ai-heatmap-skill` は、`ai-heatmap-skill/` へのリンク。
 - site-compare-skill の入れ方は、そのリポジトリの README を見る。
 - セッションの途中で `.claude/skills/` ができたとき（リポジトリを取り込み直したときなど）は、`/reload-skills` を打つ。
 - ほかのプロジェクトからも使うときは、自分の機械の `~/.claude/skills` にリンクを張る。その機械のセッションだけに効く（クラウドのセッションは、手元の `~/.claude/skills` を読まない）。
 
   ```bash
   ln -s <このリポジトリ> ~/.claude/skills/asis-flow-skill
+  ln -s <このリポジトリ>/ai-heatmap-skill ~/.claude/skills/ai-heatmap-skill
   ```
 
 - Windows で複製するときは、シンボリックリンクを有効にしてから複製する（開発者モードと `git config --global core.symlinks true`）。無効だと、リンクがただの文字のファイルになり、スキルが出ない。
