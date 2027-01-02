@@ -16,6 +16,7 @@ import sys
 import tempfile
 
 from openpyxl import Workbook, load_workbook
+from openpyxl.comments import Comment
 from openpyxl.workbook.defined_name import DefinedName
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
@@ -58,6 +59,18 @@ def book(path, rows=ROWS, head=HEAD, sheet="業務フローのノード一覧", 
     return path
 
 
+def counted(path, counts, to):
+    """業務マトリクスのシートに、件数のセル（札のコメント付き）を足した写し"""
+    wb = load_workbook(path)
+    ws = wb.create_sheet("業務マトリクス")
+    for r, (f, n) in enumerate(counts.items(), 3):
+        c = ws.cell(r, 8, n)
+        c.comment = Comment(f"件数 {f}｜人が入れる欄（数）\n業務の名前", "x")
+    to.mkdir(parents=True, exist_ok=True)
+    wb.save(to / path.name)
+    return to / path.name
+
+
 def run(src, out, *args):
     r = subprocess.run([sys.executable, str(HERE / "scripts" / "build_heatmap.py"), str(src), "--to", str(out), *args], capture_output=True, text=True)
     return r.returncode, r.stdout + r.stderr
@@ -73,13 +86,14 @@ def shown(path):
             for ws in load_workbook(path, data_only=True).worksheets}
 
 
-def recalc(path, to):
-    """LibreOffice で計算し直した写し（openpyxl で保存し直して、保存してある計算の結果を消してから渡す）"""
-    bare = to / "bare" / path.name
-    bare.parent.mkdir(parents=True, exist_ok=True)
-    load_workbook(path).save(bare)
-    subprocess.run(["soffice", "--headless", "--convert-to", "xlsx", "--outdir", str(to), str(bare)], capture_output=True, timeout=180, check=True)
-    return to / path.name
+def recalc(paths, to):
+    """LibreOffice で計算し直した写し（openpyxl で保存し直して、保存してある計算の結果を消してから渡す。まとめて渡すと、起動が1回で済む）"""
+    (to / "bare").mkdir(parents=True, exist_ok=True)
+    bare = [to / "bare" / p.name for p in paths]
+    for p, b in zip(paths, bare):
+        load_workbook(p).save(b)
+    subprocess.run(["soffice", "--headless", "--convert-to", "xlsx", "--outdir", str(to), *map(str, bare)], capture_output=True, timeout=180, check=True)
+    return [to / b.name for b in bare]
 
 
 def tests(tmp, real):
@@ -107,14 +121,14 @@ def tests(tmp, real):
     ok("xlsx の判定は、境のセルを引く式", all("判定の基準" in c.value for r in heat.iter_rows(min_row=7, min_col=3) for c in r if isinstance(c.value, str) and "CHAR(10)" in c.value))
     ok("xlsx の「=」で始まる作業名は、文字のまま", "=SUM の形の作業名" in a[bh.TASKS].values())
     if shutil.which("soffice"):
-        b = shown(recalc(to / "AI化ヒートマップ.xlsx", tmp / "calc"))
-        diff = [(s, k, v, b.get(s, {}).get(k)) for s in a for k, v in a[s].items() if b.get(s, {}).get(k) != v]
-        ok("保存した計算の結果が、LibreOffice で計算し直した値と同じ", not diff, str(diff[:3]))
         wb = load_workbook(to / "AI化ヒートマップ.xlsx")
         wb[bh.RULES]["B3"], wb[bh.RULES]["B4"] = 100, 50
         (tmp / "edit").mkdir()
         wb.save(tmp / "edit" / "a.xlsx")
-        c = shown(recalc(tmp / "edit" / "a.xlsx", tmp / "calc"))[bh.HEAT].values()
+        b, c = (shown(f) for f in recalc([to / "AI化ヒートマップ.xlsx", tmp / "edit" / "a.xlsx"], tmp / "calc"))
+        diff = [(s, k, v, b.get(s, {}).get(k)) for s in a for k, v in a[s].items() if b.get(s, {}).get(k) != v]
+        ok("保存した計算の結果が、LibreOffice で計算し直した値と同じ", not diff, str(diff[:3]))
+        c = c[bh.HEAT].values()
         ok("境のセルを変えると、判定が変わる", "中\n85分（仮）" in c and "低\n45分（仮）" in c)
     else:
         print("（soffice が無いので、式の計算し直しは確かめていない）")
@@ -124,6 +138,38 @@ def tests(tmp, real):
     code, log = run(src, tmp / "auto")
     m2 = embedded(tmp / "auto" / "AI化ヒートマップ.html")
     ok("境を書かなければ、時間の偏りから決まる", code == 0 and m2["auto"] and (m2["high"], m2["medium"]) == (85, 45), log)
+
+    # 件数込みの版
+    ok("件数が入っていなければ、件数込みの版を案内しない・1件あたりの版に件数を出さない", "--count" not in log and m2["period"] is None and "件数" not in str(shown(tmp / "auto" / "AI化ヒートマップ.xlsx")[bh.SUMS]))
+    work = counted(src, {"F01": "1,200件", "F02": 10, "F03": None}, tmp / "n")
+    code, log = run(work, tmp / "cnt", "--count", "月")
+    name = tmp / "cnt" / "AI化ヒートマップ_件数込み"
+    mc = embedded(name.with_suffix(".html")) if code == 0 else {}
+    at = lambda flow, act: next(r for r in mc["rows"] if r["flow"] == flow)["cells"][act]
+    ok("件数込み: 別の名前で出る", code == 0 and sorted(p.name for p in (tmp / "cnt").iterdir()) == ["AI化ヒートマップ_件数込み.html", "AI化ヒートマップ_件数込み.xlsx"], log)
+    ok("件数込み: 1件あたりの時間 × 業務の件数（1,200件 のような書き方も読む）", (at("F01", "確認する")["each"], at("F01", "確認する")["minutes"], at("F02", "入力する")["minutes"]) == (85, 102000, 25))
+    ok("件数込み: 件数の無い業務は判定せず、合計・順位に入れず、名前を出す", at("F03", "作成する")["level"] is None and at("F03", "作成する")["minutes"] is None
+       and mc["total"] == 87 * 1200 + 22.5 * 10 and all(mc["rows"][x["row"]]["flow"] != "F03" for x in mc["rank"]) and mc["nocount"] == ["決算"] and "決算" in log)
+    ok("件数込み: 件数の期間を、題と出力に書く", "月あたり" in mc["title"] and "「月の件数」" in log)
+    code, log = run(work, tmp / "one")
+    ok("件数が入っているブックから1件あたりの版を作ると、件数込みの版を案内する（中身は変わらない）", code == 0 and "--count" in log and embedded(tmp / "one" / "AI化ヒートマップ.html")["total"] == 154.5)
+    a = shown(name.with_suffix(".xlsx"))
+    ok("件数込み: xlsx に、時間・件数の未入力が出る", {"高\n1700時間（仮）", "—\n1件 45分（仮）", "未入力"} <= set(a[bh.HEAT].values()), str(list(a[bh.HEAT].values())))
+    if shutil.which("soffice"):
+        wb = load_workbook(name.with_suffix(".xlsx"))
+        wb[bh.SUMS]["D2"] = 1
+        (tmp / "edit" / "b").mkdir()
+        wb.save(tmp / "edit" / "b" / "b.xlsx")
+        b, c = (shown(f) for f in recalc([name.with_suffix(".xlsx"), tmp / "edit" / "b" / "b.xlsx"], tmp / "calc2"))
+        diff = [(s, k, v, b.get(s, {}).get(k)) for s in a for k, v in a[s].items() if b.get(s, {}).get(k) != v]
+        ok("件数込み: 保存した計算の結果が、LibreOffice で計算し直した値と同じ", not diff, str(diff[:3]))
+        ok("件数込み: 「時間の集計」の件数を変えると、判定までつながって変わる", "低\n1.4時間（仮）" in c[bh.HEAT].values() and 60 in c[bh.TASKS].values(), str(list(c[bh.HEAT].values())))
+    lines = {"start": ["P-001"], "P-001": ["D-001"], "D-001": ["P-002", "P-003"], "P-002": ["P-001"], "P-003": ["P-004", "S-001"], "P-004": ["end"], "S-001": [], "end": [], "F-001": []}
+    ok("分岐による作業: 差し戻しの道だけ（戻りの線・2本とも進む線・帳票を、分岐と取り違えない）", bh.by_branch(lines, {"D-001"}) & {"P-001", "D-001", "P-002", "P-003", "P-004", "S-001"} == {"P-002"})
+    ok("分岐による作業: 終わりまでたどれなければ、印を付けない", bh.by_branch({"P-001": ["P-002"], "P-002": []}, set()) is None and bh.by_branch({"start": ["P-001"], "P-001": ["start"]}, set()) is None)
+    ok("「行き先」の書き方を読む", [bh.EXIT.match(x).groups() for x in ("→ P-002 ②", "「5万円以上」→（推定） P-005 ⑤ Q-010", "→（推定）end2 終了（差し戻し） Q-006", "→（システム連携）S-001 ③")]
+       == [(None, "P-002"), ("「5万円以上」", "P-005"), (None, "end2"), (None, "S-001")])
+    ok("時間の丸めは四捨五入（Excel の ROUND と同じ）", (bh.num(0.25), bh.num(2.35), bh.num(4.0), bh.span(5001, "月"), bh.span(59, "月"), bh.span(90, None)) == (0.3, 2.4, 4, "83.4時間", "59分", "90分"))
 
     # 入力の探し方・様式
     shutil.copytree(src.parent, tmp / "deliver" / "納品物")
@@ -149,6 +195,9 @@ def tests(tmp, real):
             ("時間がどれも 0", book(tmp / "b5" / bh.BOOK, rows=[r[:10] + (r[10] and 0, r[11]) for r in ROWS]), (), "時間のかかる人の作業"),
             ("境が逆", src, ("--high", "10", "--medium", "30"), "0 ＜ 中 ＜ 高"),
             ("境を片方だけ指定", src, ("--high", "10"), "両方"),
+            ("件数込み: 件数の欄が無い", src, ("--count", "月"), "件数の欄が見つからない"),
+            ("件数込み: 件数がどれも空", counted(src, {"F01": None, "F02": None}, tmp / "n1"), ("--count", "月"), "どの業務にも入っていない"),
+            ("件数込み: 件数が数でない", counted(src, {"F01": "多数", "F02": 3}, tmp / "n2"), ("--count", "年"), "F01（多数）"),
     ]):
         code, log = run(src_, tmp / f"f{i}", *args)
         ok(f"止まる: {name}", code == 1 and log.startswith("FAIL") and word in log and not (tmp / f"f{i}").exists(), log)

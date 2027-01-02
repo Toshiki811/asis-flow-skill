@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AI化ヒートマップ</title>
+<title><!--TITLE--></title>
 <style>
 :root {
   color-scheme: light;
@@ -58,6 +58,8 @@ button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .cell b { font-size: 15px; }
 .cell span { font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .cell:hover { box-shadow: inset 0 0 0 2px var(--ink); }
+.cell.wait { color: var(--ink-2); border: 1px dashed var(--rule); } .cell.wait b { font-weight: 400; }   /* 件数が未入力で、判定していない欄 */
+.axis small { display: block; color: var(--ink-2); font-size: 11px; }
 .cell.high { background: var(--high); } .cell.mid { background: var(--mid); } .cell.low { background: var(--low); }
 .axis { width: 100%; height: 100%; min-height: 32px; padding: 4px 12px; text-align: left; }
 thead .axis { text-align: center; padding: 0 4px; }
@@ -99,7 +101,7 @@ dt { font-weight: 700; } dd { margin: 0; }
 </head>
 <body>
 <main>
-  <h1>AI化ヒートマップ</h1>
+  <h1><!--TITLE--></h1>
   <p class="source" id="source"></p>
   <p class="lead" id="lead"></p>
   <p class="soft" id="soft"></p>
@@ -126,37 +128,45 @@ function el(tag, attrs, ...kids) {
   e.append(...kids.flat().filter(k => k != null).map(k => typeof k === "object" ? k : String(k)));
   return e;
 }
-const chip = lv => el("span", { class: "chip " + CLASS[lv] }, lv);
+const part = t => M.period && t.branch ? "・分岐による" : "";   // 判断の結果によっては通らない作業
+const chip = lv => el("span", { class: "chip " + (CLASS[lv] || "") }, lv || "—");
 const acts = M.groups.flatMap(g => g.actions);
 const rowName = r => r.minor && r.minor !== "—" ? r.minor : r.major;
 const fullName = r => r.minor && r.minor !== "—" ? r.major + "／" + r.minor : r.major;
-const time = c => c.minutes + "分" + (c.soft ? "（仮）" : "");
+// 判定に使う時間（件数込みは、60分から上を「時間」にする。build_heatmap.py の span と同じ）
+const span = v => M.period && v >= 60 ? round(v / 60) + "時間" : v + "分";
+const time = c => (c.minutes == null ? `1件 ${c.each}分` : span(c.minutes)) + (c.soft ? "（仮）" : "");
+const count = r => r.count == null ? "件数 未入力" : `${r.count.toLocaleString("ja-JP")}件／${M.period}`;
 
 // ---------- 上の文と凡例 ----------
 $("source").textContent = `もとの資料: ${M.book}　作成日: ${M.date}`;
 const first = M.rank[0], top3 = M.rank.slice(0, 3);
-$("lead").textContent = `いちばん時間がかかっているのは、「${rowName(M.rows[first.row])}」の「${first.action}」で ${first.minutes}分（1件あたり）。` +
-  (M.rank.length > 3 ? `上位3欄で、全体 ${M.total}分 の ${pct(top3.reduce((s, x) => s + x.share, 0))} を占める。` : "");
+$("lead").textContent = `いちばん時間がかかっているのは、「${rowName(M.rows[first.row])}」の「${first.action}」で ${span(first.minutes)}（${M.per}${M.period ? `。1件 ${M.rows[first.row].cells[first.action].each}分 × ${M.rows[first.row].count.toLocaleString("ja-JP")}件` : ""}）。` +
+  (M.rank.length > 3 ? `上位3欄で、全体 ${span(M.total)} の ${pct(top3.reduce((s, x) => s + x.share, 0))} を占める。` : "");
 if (M.soft) $("soft").textContent = `処理時間は、対象の作業 ${M.tasks} 件のうち ${M.soft} 件が仮の値（動作の種類と量から引いた目安）。実際の時間を業務マトリクス一覧に入れて作り直すと、判定が変わる。`;
-for (const [lv, rule] of [["高", `${M.high}分以上`], ["中", `${M.medium}分以上`], ["低", `${M.medium}分未満`]]) {
+if (M.forks) $("soft").after(el("p", { class: "soft" }, M.forks));
+if (M.nocount.length) $("soft").after(el("p", { class: "soft" }, `件数の入っていない業務 ${M.nocount.length} 件（${M.nocount.join("、")}）は、判定していない。`));
+for (const [lv, rule] of [["高", span(M.high) + "以上"], ["中", span(M.medium) + "以上"], ["低", span(M.medium) + "未満"]]) {
   const xs = M.rank.filter(x => x.level === lv);
-  $("legend").append(el("li", {}, chip(lv), rule, el("small", {}, `${xs.length}欄・${round(xs.reduce((s, x) => s + x.minutes, 0))}分・${pct(xs.reduce((s, x) => s + x.share, 0))}`)));
+  $("legend").append(el("li", {}, chip(lv), rule, el("small", {}, `${xs.length}欄・${span(round(xs.reduce((s, x) => s + x.minutes, 0)))}・${pct(xs.reduce((s, x) => s + x.share, 0))}`)));
 }
 $("legend").append(el("li", {}, el("span", { class: "chip none" }), "当たる作業なし"));
+if (M.nocount.length) $("legend").append(el("li", {}, el("span", { class: "chip" }, "—"), "件数が未入力（判定していない）"));
 
 // ---------- ヒートマップ ----------
 function heatCell(r, a) {
   const c = r.cells[a];
   if (!c) return el("td", { class: "none" });
-  const tip = [`${c.level}　${time(c)}`, `${rowName(r)}／${a}`, c.tasks];
+  const lv = c.level || "—";
+  const tip = [`${lv}　${time(c)}`, `${rowName(r)}／${a}` + (M.period && c.level ? `　1件 ${c.each}分 × ${count(r)}` : ""), c.tasks];
   return el("td", {}, el("button", {
-    class: "cell " + CLASS[c.level], type: "button", "aria-label": `${fullName(r)} ${a} ${c.level} ${time(c)}`,
-    onclick: () => openPanel(`${rowName(r)}／${a}`, [[null, c]]),
+    class: "cell " + (CLASS[c.level] || "wait"), type: "button", "aria-label": `${fullName(r)} ${a} ${c.level || "件数が未入力"} ${time(c)}`,
+    onclick: () => openPanel(`${rowName(r)}／${a}`, [[null, c, r]]),
     onpointermove: e => showTip(tip, e.clientX, e.clientY), onpointerleave: hideTip, onblur: hideTip,
     onfocus: e => { const b = e.target.getBoundingClientRect(); if (e.target.matches(":focus-visible")) showTip(tip, b.right, b.bottom); }
-  }, el("b", {}, c.level), el("span", {}, time(c))));
+  }, el("b", {}, lv), el("span", {}, time(c))));
 }
-const column = (names, title) => openPanel(title, M.rows.flatMap(r => names.filter(a => r.cells[a]).map(a => [names.length > 1 ? `${fullName(r)}／${a}` : fullName(r), r.cells[a]])));
+const column = (names, title) => openPanel(title, M.rows.flatMap(r => names.filter(a => r.cells[a]).map(a => [names.length > 1 ? `${fullName(r)}／${a}` : fullName(r), r.cells[a], r])));
 const axis = (label, onclick) => el("button", { class: "axis", type: "button", onclick }, label);
 const headAxis = (label, onclick) => [axis(label, onclick), el("span", { class: "print" }, label)];
 $("map").append(
@@ -166,22 +176,22 @@ $("map").append(
     el("tr", {}, acts.map(a => el("th", {}, headAxis(a, () => column([a], a)))))),
   el("tbody", {}, M.rows.map((r, i) => {
     const same = i && M.rows[i - 1].major === r.major;
-    let span = 1;
-    while (M.rows[i + span] && M.rows[i + span].major === r.major) span++;
-    return el("tr", {}, same ? null : el("th", { class: "major", rowspan: span }, r.major),
-      el("th", { class: "name" }, axis(r.minor || "—", () => openPanel(fullName(r), acts.filter(a => r.cells[a]).map(a => [a, r.cells[a]])))),
-      acts.map(a => heatCell(r, a)), el("td", { class: "sum" }, r.total + "分"));
+    let deep = 1;
+    while (M.rows[i + deep] && M.rows[i + deep].major === r.major) deep++;
+    return el("tr", {}, same ? null : el("th", { class: "major", rowspan: deep }, r.major),
+      el("th", { class: "name" }, axis([r.minor || "—", M.period ? el("small", {}, count(r)) : null], () => openPanel(fullName(r), acts.filter(a => r.cells[a]).map(a => [a, r.cells[a], r])))),
+      acts.map(a => heatCell(r, a)), el("td", { class: "sum" }, r.judged ? span(r.total) : "—"));
   })),
   el("tfoot", {}, el("tr", {}, el("th", { colspan: 2 }, "合計"),
-    acts.map(a => el("td", { class: "sum" }, round(M.rows.reduce((s, r) => s + (r.cells[a] ? r.cells[a].minutes : 0), 0)) + "分")), el("td", { class: "sum" }, M.total + "分"))));
+    acts.map(a => el("td", { class: "sum" }, span(round(M.rows.reduce((s, r) => s + (r.cells[a] ? r.cells[a].minutes : 0), 0))))), el("td", { class: "sum" }, span(M.total)))));
 
 // ---------- 順の表・読み方 ----------
 const head = names => el("thead", {}, el("tr", {}, names.map(n => el("th", { class: /^(順位|処理時間|全体)/.test(n) ? "n" : null }, n))));
-$("rank").append(head(["順位", "業務", "動作の種類", "AI化の余地", "処理時間", "全体に占める割合", "作業"]), el("tbody", {}, M.rank.slice(0, TOP).map((x, i) => {
+$("rank").append(head(["順位", "業務", "動作の種類", "AI化の余地", M.period ? `処理時間（${M.per}）` : "処理時間", "全体に占める割合", "作業"]), el("tbody", {}, M.rank.slice(0, TOP).map((x, i) => {
   const r = M.rows[x.row], c = r.cells[x.action];
   return el("tr", {}, el("td", { class: "n" }, i + 1), el("td", {}, rowName(r), r.major === rowName(r) ? null : [el("br"), el("small", {}, r.major)]), el("td", {}, x.action),
-    el("td", {}, chip(x.level)), el("td", { class: "n" }, time(c)), el("td", { class: "n" }, pct(x.share)),
-    el("td", {}, el("ul", {}, c.tasks.map(t => el("li", {}, t.label + " ", el("small", {}, `${t.lane}・${t.minutes}分`))))));
+    el("td", {}, chip(x.level)), el("td", { class: "n" }, time(c), M.period ? [el("br"), el("small", {}, `1件 ${c.each}分 × ${r.count.toLocaleString("ja-JP")}件`)] : null), el("td", { class: "n" }, pct(x.share)),
+    el("td", {}, el("ul", {}, c.tasks.map(t => el("li", {}, t.label + " ", el("small", {}, `${t.lane}・${t.each}分${part(t)}`))))));
 })));
 if (M.rank.length > TOP) $("more").textContent = `上位 ${TOP} 欄。全 ${M.rank.length} 欄は、同じ名前の Excel のシート「AI化候補の順」にある。`;
 for (const [k, v] of M.notes) $("notes").append(el("dt", {}, k), el("dd", {}, v));
@@ -193,16 +203,19 @@ function openPanel(title, parts) {
   hideTip();
   const close = el("button", { class: "close", type: "button", onclick: closePanel }, "閉じる");
   const body = el("tbody", {});
-  for (const [name, c] of parts) {
+  for (const [name, c, r] of parts) {
     if (name) body.append(el("tr", {}, el("th", { colspan: 2 }, chip(c.level), " " + name), el("th", { class: "n" }, time(c))));
     for (const t of c.tasks) body.append(el("tr", {},
       el("td", {}, t.label, t.detail ? el("div", {}, el("small", {}, t.detail)) : null, el("div", {}, el("small", {}, [t.system && `使うシステム: ${t.system}`, t.source && `出典: ${t.source}`].filter(Boolean).join("　")))),
-      el("td", {}, t.lane), el("td", { class: "n" }, t.minutes + "分", t.by === "人" ? null : [el("br"), el("small", {}, "仮の値")])));
+      el("td", {}, t.lane), el("td", { class: "n" }, t.each + "分", part(t) ? [el("br"), el("small", {}, "分岐による")] : null, t.by === "人" ? null : [el("br"), el("small", {}, "仮の値")])));
   }
-  const sum = round(parts.reduce((s, [, c]) => s + c.minutes, 0)), one = parts.length === 1 && !parts[0][0] ? parts[0][1] : null;
+  const sum = key => round(parts.reduce((s, [, c]) => s + (c[key] || 0), 0)), one = parts.length === 1 && !parts[0][0] ? parts[0] : null;
+  const rows = new Set(parts.map(([, , r]) => r)), [row] = rows, by = M.period && rows.size === 1 ? `1件 ${sum("each")}分 × ${row.count == null ? "件数 未入力" : count(row)}` : "";
+  const whole = one ? [chip(one[1].level), ` ${one[1].level ? `${time(one[1])}（${by || M.per}）` : `${time(one[1])}。件数が未入力のため、判定していない`}`]
+    : row && rows.size === 1 && !row.judged ? `合計 1件 ${sum("each")}分。件数が未入力のため、判定していない` : `合計 ${span(sum("minutes"))}（${by || M.per}）`;
   $("panel").replaceChildren(
-    el("header", {}, el("div", {}, el("h2", { id: "panel-title" }, title), el("p", {}, one ? [chip(one.level), ` ${time(one)}（1件あたり）`] : `合計 ${sum}分（1件あたり）`)), close),
-    el("table", { class: "list" }, head(["作業", "担当", "処理時間"]), body));
+    el("header", {}, el("div", {}, el("h2", { id: "panel-title" }, title), el("p", {}, whole)), close),
+    el("table", { class: "list" }, head(["作業", "担当", M.period ? "処理時間（1件）" : "処理時間"]), body));
   $("panel").hidden = false;
   $("panel").scrollTop = 0;
   close.focus();
@@ -214,7 +227,7 @@ addEventListener("pointerdown", e => { if (!$("panel").hidden && !$("panel").con
 // ---------- マウスを乗せたとき ----------
 function showTip([value, name, tasks], x, y) {
   const t = $("tip"), more = tasks.length - 5;
-  t.replaceChildren(el("b", {}, value), name, el("ul", {}, tasks.slice(0, 5).map(k => el("li", {}, `${k.label}（${k.minutes}分）`))), more > 0 ? `ほか ${more} 件` : "");
+  t.replaceChildren(el("b", {}, value), name, el("ul", {}, tasks.slice(0, 5).map(k => el("li", {}, `${k.label}（${k.each}分${part(k)}）`))), more > 0 ? `ほか ${more} 件` : "");
   t.style.display = "block";
   t.style.left = Math.max(8, Math.min(x + 14, innerWidth - t.offsetWidth - 8)) + "px";
   t.style.top = (y + 14 + t.offsetHeight > innerHeight ? Math.max(8, y - t.offsetHeight - 14) : y + 14) + "px";
