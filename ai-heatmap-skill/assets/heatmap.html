@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title><!--TITLE--></title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f5f5f7; --card: #ffffff; --ink: #1d1d1f; --ink-2: #5c5c61; --rule: #dcdce0; --head: #eeeef0; --focus: #1f5fbf;
+  --high: #8f1a16; --on-high: #ffffff; --mid: #cc473a; --on-mid: #ffffff; --low: #f0a095; --on-low: #1d1d1f; --hatch: #e3e3e7;
+  --shadow: 0 8px 28px rgba(0, 0, 0, .18);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #111113; --card: #1b1b1d; --ink: #f2f2f4; --ink-2: #a9a9b0; --rule: #37373c; --head: #27272b; --focus: #7fb0ff;
+    --high: #f48a7c; --on-high: #1d1d1f; --mid: #c04a3f; --on-mid: #ffffff; --low: #86372f; --on-low: #ffffff; --hatch: #2a2a2e;
+    --shadow: 0 8px 28px rgba(0, 0, 0, .6);
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.6 "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", sans-serif; }
+main { max-width: 1480px; margin: 0 auto; padding: 28px 24px 56px; }
+h1 { font-size: 24px; line-height: 1.3; margin: 0; }
+h2 { font-size: 16px; margin: 36px 0 10px; }
+p { margin: 0; }
+.source { color: var(--ink-2); font-size: 12px; margin-top: 4px; }
+.lead { font-size: 16px; margin-top: 18px; max-width: 72em; }
+.soft { margin-top: 6px; color: var(--ink-2); max-width: 82em; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 22px 0 12px; padding: 0; list-style: none; }
+.legend li { display: flex; align-items: center; gap: 8px; }
+.legend small { color: var(--ink-2); font-size: 12px; }
+.chip { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 22px; border-radius: 4px; font-weight: 700; font-size: 13px; }
+.high { background: var(--high); color: var(--on-high); }
+.mid { background: var(--mid); color: var(--on-mid); }
+.low { background: var(--low); color: var(--on-low); }
+.none { background: repeating-linear-gradient(135deg, var(--hatch) 0 1px, transparent 1px 7px); }
+.scroll { overflow: auto; max-height: 82vh; background: var(--card); border: 1px solid var(--rule); border-radius: 8px; }
+table { border-collapse: separate; border-spacing: 0; }
+th, td { border-right: 1px solid var(--rule); border-bottom: 1px solid var(--rule); text-align: left; }
+tbody tr > :last-child, tfoot tr > :last-child, thead tr:first-child > :last-child { border-right: 0; }
+tbody:last-child tr:last-child > *, tfoot tr:last-child > * { border-bottom: 0; }
+#map { width: 100%; }
+#map thead th { background: var(--head); text-align: center; font-size: 12px; position: sticky; top: 0; z-index: 2; height: 34px; white-space: nowrap; padding: 0 8px; }
+#map thead tr:nth-child(2) th { top: 34px; font-weight: 400; padding: 0; }
+#map .major { min-width: 110px; max-width: 170px; padding: 8px 12px; vertical-align: top; background: var(--card); }
+#map .name { min-width: 130px; max-width: 260px; font-weight: 400; background: var(--card); position: sticky; left: 0; z-index: 1; padding: 0; height: 1px; }
+#map thead .name { z-index: 3; font-weight: 700; background: var(--head); }
+#map td { padding: 2px; height: 52px; min-width: 76px; }
+#map .sum { text-align: center; padding: 0 6px; font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
+#map tfoot th, #map tfoot td { background: var(--head); height: 38px; }
+#map tfoot th { padding: 0 12px; }
+#map tfoot .name { left: auto; position: static; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.cell { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; height: 48px; border-radius: 4px; line-height: 1.25; }
+.cell b { font-size: 15px; }
+.cell span { font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cell:hover { box-shadow: inset 0 0 0 2px var(--ink); }
+.cell.wait { color: var(--ink-2); border: 1px dashed var(--rule); } .cell.wait b { font-weight: 400; }   /* 件数が未入力で、判定していない欄 */
+.axis small { display: block; color: var(--ink-2); font-size: 11px; }
+.cell.high { background: var(--high); } .cell.mid { background: var(--mid); } .cell.low { background: var(--low); }
+.axis { width: 100%; height: 100%; min-height: 32px; padding: 4px 12px; text-align: left; }
+thead .axis { text-align: center; padding: 0 4px; }
+.axis:hover { text-decoration: underline; }
+.list { width: 100%; }
+.list th { background: var(--head); font-size: 12px; padding: 7px 12px; white-space: nowrap; }
+.list td { padding: 9px 12px; vertical-align: top; }
+.list .n, .list th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.list ul { margin: 0; padding: 0; list-style: none; }
+.list small { color: var(--ink-2); font-size: 12px; }
+dl { display: grid; grid-template-columns: max-content minmax(0, 68em); gap: 8px 20px; margin: 0; }
+dt { font-weight: 700; } dd { margin: 0; }
+#tip { position: fixed; z-index: 20; display: none; max-width: 320px; padding: 10px 12px; background: var(--card); border: 1px solid var(--rule); border-radius: 6px; box-shadow: var(--shadow); font-size: 12px; pointer-events: none; }
+#tip b { display: block; font-size: 14px; }
+#tip ul { margin: 6px 0 0; padding-left: 1.2em; }
+#panel { position: fixed; inset: 0 0 0 auto; z-index: 10; width: min(560px, 100vw); background: var(--card); border-left: 1px solid var(--rule); box-shadow: var(--shadow); padding: 20px 20px 40px; overflow: auto; }
+#panel[hidden] { display: none; }
+#panel header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+#panel h2 { margin: 0; font-size: 17px; }
+#panel .close { border: 1px solid var(--rule); border-radius: 4px; padding: 2px 12px; white-space: nowrap; }
+#panel .list { border: 1px solid var(--rule); border-radius: 6px; }
+#panel td:nth-child(2) { min-width: 7em; }
+.print { display: none; }
+@media (min-width: 1430px) { .map { overflow: visible; max-height: none; } }   /* 広い画面では、表を全部出す（見出しは、画面の上に残る） */
+@media (max-width: 720px) {
+  main { padding: 20px 12px 40px; }
+  dl { grid-template-columns: 1fr; gap: 2px; } dd { margin-bottom: 10px; }
+  #map .name { min-width: 130px; max-width: 150px; }
+}
+@media print {
+  @page { size: A4 landscape; margin: 10mm; }
+  * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  body { background: #fff; } main { max-width: none; padding: 0; }
+  .scroll { overflow: visible; max-height: none; } #map th { position: static !important; }
+  #panel, #tip { display: none !important; } tr { break-inside: avoid; }
+  tfoot { display: table-row-group; } thead .axis { display: none; } .print { display: inline; }   /* 合計は最後のページだけ。2ページ目からの見出しに、ボタンの字は出ないので、ただの字に替える */
+}
+</style>
+</head>
+<body>
+<main>
+  <h1><!--TITLE--></h1>
+  <p class="source" id="source"></p>
+  <p class="lead" id="lead"></p>
+  <p class="soft" id="soft"></p>
+  <ul class="legend" id="legend"></ul>
+  <div class="scroll map" tabindex="0" role="region" aria-label="AI化ヒートマップの表"><table id="map"></table></div>
+  <h2>AI化候補の順（時間のかかっている順）</h2>
+  <div class="scroll"><table class="list" id="rank"></table></div>
+  <p class="source" id="more"></p>
+  <h2>読み方</h2>
+  <dl id="notes"></dl>
+</main>
+<aside id="panel" role="dialog" aria-labelledby="panel-title" hidden></aside>
+<div id="tip" role="status"></div>
+<script>
+const M = /*DATA*/null;
+const CLASS = { "高": "high", "中": "mid", "低": "low" }, TOP = 10;
+const $ = id => document.getElementById(id);
+const pct = x => Math.round(x * 100) + "%";
+const round = x => Math.round(x * 10) / 10;
+// el("td", {class: "n"}, 子…)。文字はすべて textContent で入れる（資料の文字を HTML として読ませない）
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) k.startsWith("on") ? e.addEventListener(k.slice(2), v) : v != null && e.setAttribute(k, v);
+  e.append(...kids.flat().filter(k => k != null).map(k => typeof k === "object" ? k : String(k)));
+  return e;
+}
+const part = t => M.period && t.branch ? "・分岐による" : "";   // 判断の結果によっては通らない作業
+const chip = lv => el("span", { class: "chip " + (CLASS[lv] || "") }, lv || "—");
+const acts = M.groups.flatMap(g => g.actions);
+const rowName = r => r.minor && r.minor !== "—" ? r.minor : r.major;
+const fullName = r => r.minor && r.minor !== "—" ? r.major + "／" + r.minor : r.major;
+// 判定に使う時間（件数込みは、60分から上を「時間」にする。build_heatmap.py の span と同じ）
+const span = v => M.period && v >= 60 ? round(v / 60) + "時間" : v + "分";
+const time = c => (c.minutes == null ? `1件 ${c.each}分` : span(c.minutes)) + (c.soft ? "（仮）" : "");
+const count = r => r.count == null ? "件数 未入力" : `${r.count.toLocaleString("ja-JP")}件／${M.period}`;
+
+// ---------- 上の文と凡例 ----------
+$("source").textContent = `もとの資料: ${M.book}　作成日: ${M.date}`;
+const first = M.rank[0], top3 = M.rank.slice(0, 3);
+$("lead").textContent = `いちばん時間がかかっているのは、「${rowName(M.rows[first.row])}」の「${first.action}」で ${span(first.minutes)}（${M.per}${M.period ? `。1件 ${M.rows[first.row].cells[first.action].each}分 × ${M.rows[first.row].count.toLocaleString("ja-JP")}件` : ""}）。` +
+  (M.rank.length > 3 ? `上位3欄で、全体 ${span(M.total)} の ${pct(top3.reduce((s, x) => s + x.share, 0))} を占める。` : "");
+if (M.soft) $("soft").textContent = `処理時間は、対象の作業 ${M.tasks} 件のうち ${M.soft} 件が仮の値（動作の種類と量から引いた目安）。実際の時間を業務マトリクス一覧に入れて作り直すと、判定が変わる。`;
+if (M.forks) $("soft").after(el("p", { class: "soft" }, M.forks));
+if (M.nocount.length) $("soft").after(el("p", { class: "soft" }, `件数の入っていない業務 ${M.nocount.length} 件（${M.nocount.join("、")}）は、判定していない。`));
+for (const [lv, rule] of [["高", span(M.high) + "以上"], ["中", span(M.medium) + "以上"], ["低", span(M.medium) + "未満"]]) {
+  const xs = M.rank.filter(x => x.level === lv);
+  $("legend").append(el("li", {}, chip(lv), rule, el("small", {}, `${xs.length}欄・${span(round(xs.reduce((s, x) => s + x.minutes, 0)))}・${pct(xs.reduce((s, x) => s + x.share, 0))}`)));
+}
+$("legend").append(el("li", {}, el("span", { class: "chip none" }), "当たる作業なし"));
+if (M.nocount.length) $("legend").append(el("li", {}, el("span", { class: "chip" }, "—"), "件数が未入力（判定していない）"));
+
+// ---------- ヒートマップ ----------
+function heatCell(r, a) {
+  const c = r.cells[a];
+  if (!c) return el("td", { class: "none" });
+  const lv = c.level || "—";
+  const tip = [`${lv}　${time(c)}`, `${rowName(r)}／${a}` + (M.period && c.level ? `　1件 ${c.each}分 × ${count(r)}` : ""), c.tasks];
+  return el("td", {}, el("button", {
+    class: "cell " + (CLASS[c.level] || "wait"), type: "button", "aria-label": `${fullName(r)} ${a} ${c.level || "件数が未入力"} ${time(c)}`,
+    onclick: () => openPanel(`${rowName(r)}／${a}`, [[null, c, r]]),
+    onpointermove: e => showTip(tip, e.clientX, e.clientY), onpointerleave: hideTip, onblur: hideTip,
+    onfocus: e => { const b = e.target.getBoundingClientRect(); if (e.target.matches(":focus-visible")) showTip(tip, b.right, b.bottom); }
+  }, el("b", {}, lv), el("span", {}, time(c))));
+}
+const column = (names, title) => openPanel(title, M.rows.flatMap(r => names.filter(a => r.cells[a]).map(a => [names.length > 1 ? `${fullName(r)}／${a}` : fullName(r), r.cells[a], r])));
+const axis = (label, onclick) => el("button", { class: "axis", type: "button", onclick }, label);
+const headAxis = (label, onclick) => [axis(label, onclick), el("span", { class: "print" }, label)];
+$("map").append(
+  el("thead", {},
+    el("tr", {}, el("th", { rowspan: 2 }, "大分類"), el("th", { rowspan: 2, class: "name" }, "中分類"),
+      M.groups.map(g => el("th", { colspan: g.actions.length }, headAxis(g.name, () => column(g.actions, g.name)))), el("th", { rowspan: 2 }, "合計")),
+    el("tr", {}, acts.map(a => el("th", {}, headAxis(a, () => column([a], a)))))),
+  el("tbody", {}, M.rows.map((r, i) => {
+    const same = i && M.rows[i - 1].major === r.major;
+    let deep = 1;
+    while (M.rows[i + deep] && M.rows[i + deep].major === r.major) deep++;
+    return el("tr", {}, same ? null : el("th", { class: "major", rowspan: deep }, r.major),
+      el("th", { class: "name" }, axis([r.minor || "—", M.period ? el("small", {}, count(r)) : null], () => openPanel(fullName(r), acts.filter(a => r.cells[a]).map(a => [a, r.cells[a], r])))),
+      acts.map(a => heatCell(r, a)), el("td", { class: "sum" }, r.judged ? span(r.total) : "—"));
+  })),
+  el("tfoot", {}, el("tr", {}, el("th", { colspan: 2 }, "合計"),
+    acts.map(a => el("td", { class: "sum" }, span(round(M.rows.reduce((s, r) => s + (r.cells[a] ? r.cells[a].minutes : 0), 0))))), el("td", { class: "sum" }, span(M.total)))));
+
+// ---------- 順の表・読み方 ----------
+const head = names => el("thead", {}, el("tr", {}, names.map(n => el("th", { class: /^(順位|処理時間|全体)/.test(n) ? "n" : null }, n))));
+$("rank").append(head(["順位", "業務", "動作の種類", "AI化の余地", M.period ? `処理時間（${M.per}）` : "処理時間", "全体に占める割合", "作業"]), el("tbody", {}, M.rank.slice(0, TOP).map((x, i) => {
+  const r = M.rows[x.row], c = r.cells[x.action];
+  return el("tr", {}, el("td", { class: "n" }, i + 1), el("td", {}, rowName(r), r.major === rowName(r) ? null : [el("br"), el("small", {}, r.major)]), el("td", {}, x.action),
+    el("td", {}, chip(x.level)), el("td", { class: "n" }, time(c), M.period ? [el("br"), el("small", {}, `1件 ${c.each}分 × ${r.count.toLocaleString("ja-JP")}件`)] : null), el("td", { class: "n" }, pct(x.share)),
+    el("td", {}, el("ul", {}, c.tasks.map(t => el("li", {}, t.label + " ", el("small", {}, `${t.lane}・${t.each}分${part(t)}`))))));
+})));
+if (M.rank.length > TOP) $("more").textContent = `上位 ${TOP} 欄。全 ${M.rank.length} 欄は、同じ名前の Excel のシート「AI化候補の順」にある。`;
+for (const [k, v] of M.notes) $("notes").append(el("dt", {}, k), el("dd", {}, v));
+
+// ---------- 欄の中身（右から出る） ----------
+let back = null;
+function openPanel(title, parts) {
+  if ($("panel").hidden) back = document.activeElement;
+  hideTip();
+  const close = el("button", { class: "close", type: "button", onclick: closePanel }, "閉じる");
+  const body = el("tbody", {});
+  for (const [name, c, r] of parts) {
+    if (name) body.append(el("tr", {}, el("th", { colspan: 2 }, chip(c.level), " " + name), el("th", { class: "n" }, time(c))));
+    for (const t of c.tasks) body.append(el("tr", {},
+      el("td", {}, t.label, t.detail ? el("div", {}, el("small", {}, t.detail)) : null, el("div", {}, el("small", {}, [t.system && `使うシステム: ${t.system}`, t.source && `出典: ${t.source}`].filter(Boolean).join("　")))),
+      el("td", {}, t.lane), el("td", { class: "n" }, t.each + "分", part(t) ? [el("br"), el("small", {}, "分岐による")] : null, t.by === "人" ? null : [el("br"), el("small", {}, "仮の値")])));
+  }
+  const sum = key => round(parts.reduce((s, [, c]) => s + (c[key] || 0), 0)), one = parts.length === 1 && !parts[0][0] ? parts[0] : null;
+  const rows = new Set(parts.map(([, , r]) => r)), [row] = rows, by = M.period && rows.size === 1 ? `1件 ${sum("each")}分 × ${row.count == null ? "件数 未入力" : count(row)}` : "";
+  const whole = one ? [chip(one[1].level), ` ${one[1].level ? `${time(one[1])}（${by || M.per}）` : `${time(one[1])}。件数が未入力のため、判定していない`}`]
+    : row && rows.size === 1 && !row.judged ? `合計 1件 ${sum("each")}分。件数が未入力のため、判定していない` : `合計 ${span(sum("minutes"))}（${by || M.per}）`;
+  $("panel").replaceChildren(
+    el("header", {}, el("div", {}, el("h2", { id: "panel-title" }, title), el("p", {}, whole)), close),
+    el("table", { class: "list" }, head(["作業", "担当", M.period ? "処理時間（1件）" : "処理時間"]), body));
+  $("panel").hidden = false;
+  $("panel").scrollTop = 0;
+  close.focus();
+}
+function closePanel() { $("panel").hidden = true; if (back) back.focus(); }
+addEventListener("keydown", e => { if (e.key === "Escape" && !$("panel").hidden) closePanel(); });
+addEventListener("pointerdown", e => { if (!$("panel").hidden && !$("panel").contains(e.target) && !e.target.closest("#map button")) closePanel(); });
+
+// ---------- マウスを乗せたとき ----------
+function showTip([value, name, tasks], x, y) {
+  const t = $("tip"), more = tasks.length - 5;
+  t.replaceChildren(el("b", {}, value), name, el("ul", {}, tasks.slice(0, 5).map(k => el("li", {}, `${k.label}（${k.each}分${part(k)}）`))), more > 0 ? `ほか ${more} 件` : "");
+  t.style.display = "block";
+  t.style.left = Math.max(8, Math.min(x + 14, innerWidth - t.offsetWidth - 8)) + "px";
+  t.style.top = (y + 14 + t.offsetHeight > innerHeight ? Math.max(8, y - t.offsetHeight - 14) : y + 14) + "px";
+}
+function hideTip() { $("tip").style.display = "none"; }
+</script>
+</body>
+</html>
